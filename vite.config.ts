@@ -27,7 +27,7 @@ export default defineConfig((): UserConfig => {
       }),
       // Inlines the stylesheet (default limit 20,000 bytes) instead of linking
       // it. `pnpm run verify` fails once it outgrows this.
-      qwikVite({ optimizerOptions: { inlineStylesUpToBytes: 60_000 } }),
+      qwikVite({ optimizerOptions: { inlineStylesUpToBytes: 64_000 } }),
     ],
     resolve: { tsconfigPaths: true },
     optimizeDeps: {

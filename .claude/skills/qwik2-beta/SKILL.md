@@ -72,8 +72,8 @@ Each cost real time, and none is stated accurately on the docs site.
 
 - **`preloader: false` silently disables every `<Link>` prefetch.** Link hands
   bundle names to the preloader. Until the preloader module sets
-  `globalThis.qPreload`, core queues them in `globalThis.qPreloadQueue` (rc.4;
-  rc.3 dropped them), and without the preloader nothing ever drains the queue.
+  `globalThis.qPreload`, core queues them in `globalThis.qPreloadQueue` (rc.4 and
+  rc.5; rc.3 dropped them), and without the preloader nothing ever drains the queue.
   Measured cost and the trade: `src/entry.ssr.tsx`.
   `grep -n -A3 'const requestPreload' node_modules/@qwik.dev/core/dist/core.mjs`
 - **`maxIdlePreloads` caps concurrency, not volume, and `0` is ignored.**
@@ -96,8 +96,8 @@ Each cost real time, and none is stated accurately on the docs site.
   method call, names nothing from module scope, and is at most 150 characters
   as compiled** (`s.value ? "x" : "y"` counts as `p0.value?"x":"y"`). Otherwise
   it is evaluated in the render, which subscribes the whole component, so it
-  re-runs on every change -- silently. Tested on rc.4 (optimizer 2.1.0-rc.10)
-  on 2026-11-02: 150 binds, 151 renders. "Module scope" is by
+  re-runs on every change -- silently. Tested on rc.5 (optimizer 2.1.0-rc.11)
+  on 2026-11-24: 150 binds, 151 renders. "Module scope" is by
   name: a local `head` in a route file that also exports `head` counts, and
   blocks every expression that uses it. A long Tailwind ternary is enough to
   trip the length limit. The bindings a page got are its serialised functions:
@@ -112,8 +112,10 @@ Each cost real time, and none is stated accurately on the docs site.
   graph in `<head>`, ahead of the stylesheet, though the bootstrap only uses
   them after load and an idle callback. Measured trade: `src/entry.ssr.tsx`.
   `grep -n -A50 'var preloaderPre' node_modules/@qwik.dev/core/dist/server.mjs`
-- **The cookbook says Qwik un-captures root during navigation; in Chrome it does
-  not** — the injected selector is a descendant `& :root`.
+- **During a navigation root is not captured (router rc.5, 2026-11-24)**, so
+  only named groups animate and everything unnamed swaps at once. Up to rc.4 the
+  injected selector was a descendant `& :root` that never matched, and root
+  cross-faded (QwikDev/qwik#9373). The rule should read `{view-transition-name:none}`:
   `grep -o 'active-view-transition-type(qwik-navigation){[^}]*}' node_modules/@qwik.dev/router/lib/index.qwik.mjs`
 - **Never name a full-viewport or blended layer for a transition.** Why:
   `src/global.css`, view-transition note. Asserted by `pnpm run verify`; see what

@@ -1198,8 +1198,9 @@ check(
 
 // Inside a <script>, "<!--" and then "<script" make the parser skip the next
 // </script>, so the rest of the page turns into script text and nothing
-// resumes. Qwik escapes only "</" in the state it writes: see outputString in
-// node_modules/@qwik.dev/core/dist/core.mjs (2.0.0-rc.3 and rc.4).
+// resumes. Up to rc.4 Qwik escaped only "</" in the state it writes; rc.5 also
+// escapes "<!--" (outputString in node_modules/@qwik.dev/core/dist/serializer.mjs,
+// QwikDev/qwik GHSA-w326-c4gf-22j7). Kept as a backstop for every inline script.
 check("no inline script holds <!-- and then <script", () => {
   const files = readdirSync(p("dist"), { recursive: true }).filter((f) =>
     f.endsWith(".html"),
@@ -2575,7 +2576,7 @@ check("every page has an empty route announcer", () => {
 });
 
 /*
- * Qwik rc.3 and rc.4 compile a JSX read to a binding in the page's q:func script,
+ * Qwik rc.3 to rc.5 compile a JSX read to a binding in the page's q:func script,
  * except an expression with a call, a module-scope name (even shadowed) or
  * over 150 characters: that is evaluated in the render, which subscribes the
  * whole layout. Silently, so a missing binding here is the only sign.

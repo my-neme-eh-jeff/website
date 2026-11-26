@@ -457,10 +457,16 @@
  * group paints above the root snapshot, and a blend has nothing beneath it to
  * blend with. `pnpm run verify` asserts both.
  *
- * @qwik.dev/router rc.3 (2026-10-16): its `@layer qwik` sheet means to un-name
- * root during navigation, but nests `& :root` inside `html`, which never
- * matches, so root is captured anyway. Nothing here depends on which.
+ * @qwik.dev/router rc.5 (2026-11-24): its `@layer qwik` sheet un-names root
+ * during a navigation, so only the named groups below animate and everything
+ * unnamed (the field, the footer) swaps at once. Up to rc.4 the rule never
+ * matched and root cross-faded too (QwikDev/qwik#9373).
+ * The site keeps that whole-page cross-fade: this rule is unlayered, so it wins
+ * over Qwik's.
  */
+html:active-view-transition-type(qwik-navigation) {
+  view-transition-name: root;
+}
 @media (prefers-reduced-motion: no-preference) {
   ::view-transition-old(.page) {
     animation: page-out 150ms cubic-bezier(0.4, 0, 1, 1) both;

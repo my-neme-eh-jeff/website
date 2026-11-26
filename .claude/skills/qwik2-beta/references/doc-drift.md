@@ -1,7 +1,7 @@
-# Known doc drift: next.qwik.dev vs rc.4
+# Known doc drift: next.qwik.dev vs rc.5
 
 Re-check before trusting either side. Linked from `../SKILL.md`. Every package-side
-command below was re-run on rc.4 on 2026-11-02; the docs side was last read on rc.3.
+command below was re-run on rc.5 on 2026-11-24; the docs side was last read on rc.3.
 
 - SSG integration: `/docs/guides/static-site-generation` says `qwik add static`;
   `/docs/deployments/static` says `ssg`. The adapter module exports both
@@ -25,20 +25,20 @@ command below was re-run on rc.4 on 2026-11-02; the docs side was last read on r
 - `bind:value` is typed `Signal<number>` on any input, but only
   `type="number"` converts; a bound range input writes strings.
   `grep -n -A5 'function _val' node_modules/@qwik.dev/core/dist/core.mjs`
-- `/docs/deprecated-features` is the v1 list. rc.4's deprecations are in the
+- `/docs/deprecated-features` is the v1 list. rc.5's deprecations are in the
   types, including the router's subfolders (`staticAdapter` is in
   `lib/adapters/ssg/vite/`):
   `grep -rn '@deprecated' node_modules/@qwik.dev/router/lib node_modules/@qwik.dev/core/dist --include='*.d.ts'`
 - The `.md` mirrors drop JSX tags inside inline code and some lists (`/docs/upgrade`,
   `/docs/integrations`). If a section reads empty, open the HTML page.
 - `/docs/guides/mdx` says `useContent().headings` exist only on the client;
-  rc.4 fills them during SSG.
+  rc.5 fills them during SSG.
   `grep -n 'headings: pageModule.headings' node_modules/@qwik.dev/router/lib/index.qwik.mjs`
-- There is no `q-data.json` in rc.4, whatever the deployment pages say: loader
+- There is no `q-data.json` in rc.5, whatever the deployment pages say: loader
   data is `q-loader-<id>.<hash>.json`, and SSG writes it only for `immutable`
   loaders (this site has none). `grep -rl q-data node_modules/@qwik.dev/router/lib | wc -l` is 0.
 - The build prints "Qwik Router SSG was skipped ... no pages were
-  prerendered", then prerenders every page (rc.3 and rc.4 on Vite 8: two plugin
+  prerendered", then prerenders every page (rc.3 to rc.5 on Vite 8: two plugin
   instances). Trust `pnpm run verify`'s page counts, not that line.
 - `?jsx` image imports (built into `qwikRouter()`; the docs promise avif too)
   emit WebP only, at quality 75 and widths 200-1200, with `loading="lazy"` and

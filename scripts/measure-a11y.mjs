@@ -92,6 +92,8 @@ const COMBOS = PALETTES.flatMap((p) =>
 
 async function open(browser, combo, width, path) {
   const page = await browser.newPage();
+  // 404.html carries a meta CSP, which would block the injected axe script.
+  await page.setBypassCSP(true);
   await page.setViewport({ width, height: 800, deviceScaleFactor: 1 });
   await page.emulateMediaFeatures([
     { name: "prefers-color-scheme", value: combo.mode },
