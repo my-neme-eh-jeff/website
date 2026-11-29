@@ -1,6 +1,6 @@
 /**
  * A port of the render path in claude-statusline/statusline.sh
- * (my-neme-eh-jeff/ai-experiments, e179f9c). Re-check `plain()` against the
+ * (my-neme-eh-jeff/ai-experiments). Re-check `plain()` against the
  * script's demo with scripts/statusline-parity.mjs.
  */
 
@@ -28,7 +28,13 @@ export type State = {
   week?: Limit;
   cacheCold?: boolean;
   kube?: string;
-  aws?: { profile: string; account: string; role: string; ssoValid: boolean };
+  aws?: {
+    org?: string;
+    profile: string;
+    account: string;
+    role: string;
+    ssoValid: boolean;
+  };
   repos?: Repo[];
 };
 
@@ -177,7 +183,11 @@ export function render(s: State): Rendered {
       line2.push(
         bar,
         { text: "☁", tone: "yellow", part: "aws", says: "AWS profile" },
-        { text: ` ${a.profile}${detail}`, tone: "yellow", part: "aws" },
+        {
+          text: ` ${a.org ? a.org + " · " : ""}${a.profile}${detail}`,
+          tone: "yellow",
+          part: "aws",
+        },
       );
     }
     lines.push(line2);
@@ -189,14 +199,15 @@ export function render(s: State): Rendered {
     const row: Seg[] = [
       { text: "⎇", tone: "grey", says: "repo", ...at },
       {
-        text: ` ${r.name}(${r.branch})${r.ownWorktree ? "·wt" : ""}`,
+        text: ` ${r.name} @ ${r.branch}${r.ownWorktree ? " [wt]" : ""}`,
         tone: "grey",
         ...at,
       },
     ];
-    if (r.collide) row.push({ text: ` ⚠×${r.collide}`, tone: "yellow", ...at });
+    if (r.collide)
+      row.push({ text: ` [⚠ shared ×${r.collide}]`, tone: "grey", ...at });
     else if (r.worktreeOf !== undefined)
-      row.push({ text: ` ⑃ ${r.worktreeOf}`, tone: "dim", ...at });
+      row.push({ text: ` [+${r.worktreeOf} elsewhere]`, tone: "dim", ...at });
     lines.push(row);
   }
   if (repos.length > MAX_REPOS)

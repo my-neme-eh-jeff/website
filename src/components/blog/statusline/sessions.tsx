@@ -67,9 +67,9 @@ export const Sessions = component$(() => {
 
   const verdict =
     mode.value === "same"
-      ? "Same checkout: both sessions get ⚠×1."
+      ? "Same checkout: both sessions get [⚠ shared ×1]."
       : mode.value === "worktree"
-        ? "Same repository, different checkout: no warning, just ⑃ and the other session's branch."
+        ? "Same repository, different checkout: no warning, just a [+branch elsewhere] tag with the other session's branch."
         : "B hasn't ticked in two minutes, so it doesn't count. A shows nothing.";
 
   return (

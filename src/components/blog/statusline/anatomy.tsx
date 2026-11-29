@@ -20,12 +20,12 @@ const ROWS = [
   },
   {
     key: "repo:infra",
-    sample: "⎇ infra(main) ⚠×1",
+    sample: "⎇ infra @ main [⚠ shared ×1]",
     text: "Another live session is editing this same checkout.",
   },
   {
     key: "repo:api",
-    sample: "⎇ api(…)·wt ⑃ main",
+    sample: "⎇ api @ … [wt] [+main elsewhere]",
     text: "Same repo, separate worktree. No conflict.",
   },
 ];

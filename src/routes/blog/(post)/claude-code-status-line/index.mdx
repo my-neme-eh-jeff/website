@@ -51,7 +51,9 @@ The vanishing had a simple cause. A tick took 40 seconds or more, and Claude Cod
   <TickTimeline />
 </Figure>
 
-That gave me the rule everything else follows: **one process per render.** The whole line is one `jq` call plus bash builtins. No git, no network. The version in the repo renders in a median of 18 ms on an M4, including starting bash.
+Moving git into the hook got the render down to an 18 ms median on my M4. That was the version with one `jq` call and a bash loop. The loop only looked cheap while the other sessions had short logs.
+
+I timed eleven renders with 900 synthetic rows from a second session. With bash 3.2 reading each line and copying an ever-growing string, the median was 1.16 seconds. The same fixture took 27 ms after I changed how the logs are read. Now one `awk` pass prefixes each row with its session ID and heartbeat, and streams it to `jq`. Git still runs only when a tool touches a repo. With no peer rows the two versions were within a millisecond of each other.
 
 ## Track what this session did, not what git says
 
@@ -71,7 +73,9 @@ Once each session knew its own repos, I could see when two sessions were in the 
   <Sessions />
 </Figure>
 
-Git tells the two cases apart. `--show-toplevel` names the checkout and `--git-common-dir` names the repository behind it. Same checkout gets `⚠×1`. Same repository but a different checkout gets `⑃` plus the other session's branch. A session only counts if its status line ticked in the last two minutes, so a tab you closed yesterday doesn't haunt you.
+Git tells the two cases apart. `--show-toplevel` names the checkout and `--git-common-dir` names the repository behind it. Same checkout gets `[⚠ shared ×1]`. Same repository but a different checkout gets `[+main elsewhere]`, naming the other session's branch. A session only counts if its status line ticked in the last two minutes, so a tab you closed yesterday doesn't haunt you.
+
+The repo's name comes from `--git-common-dir` too. It used to come from the folder under your code directory, which worked until I cloned a few related repos into one `platform/` folder. Every line read `platform(main)·wt`: two identical lines for two different repos, both marked as worktrees when neither was. Now the name is the folder that holds the shared `.git`, and `[wt]` is git's own answer, a checkout whose `.git` isn't the repository's. The symbols went in the same change. `·wt`, `⚠×1` and `⑃` each needed a legend I kept forgetting, so they became tags you can read cold.
 
 ## Show what can stop you, not everything you have
 
@@ -95,6 +99,14 @@ I went through a lot here. There were chips for every window, a pie chart and a 
   <Forecast />
 </Figure>
 
+### What my installed version adds
+
+The demo above uses the two windows Claude Code sends on stdin. On my Mac a background job also keeps a local usage history. That lets me answer a different question: if I switch models, does the limit follow me? A spent window for the model I'm using gets the first slot. A spent window for another model can appear lower down. A credit balance can be low while the current session still has room.
+
+The forecast on my Mac uses two readings from the same window at least ten minutes apart. If a window resets early or a credit cap changes, the line keeps a short note for an hour. A free reset earns space beside a five-hour or weekly limit it could clear.
+
+The easiest failure to miss was a perfectly quiet line. A killed refresh had left a lock behind, so every open session assumed somebody else was fetching usage. The snapshot went stale for 22 days. The refresher now records who owns the lock and when it last tried. A dead owner can be replaced, failed attempts wait five minutes before retrying, and the renderer ignores account figures older than an hour. The public script and the figures here work from the session payload without signing in to fetch account usage.
+
 ## Context goes green to red
 
 <Figure caption="Context at 8, 30, 52, 74 and 93 percent, and anywhere between.">
@@ -105,7 +117,9 @@ The percentage moves along a smooth gradient, yellow at 50% and red near 100%. Y
 
 ## Show credentials only while they work
 
-An expired AWS profile printed in yellow looks exactly like a live one. So the AWS part disappears the moment the SSO token expires. To check, the script reads only `expiresAt` from the SSO cache and never touches the token itself.
+I use the same role name in more than one AWS organization. Now the line can say `Sandbox · demo` before the account and role. The label comes from a local mapping of SSO start URLs, so two profiles that sign in through the same organization share a label. An unfamiliar URL leaves the profile as it was.
+
+When the SSO cache has an expiry, the AWS segment disappears as soon as it passes. The kube context stays visible. With no cache file to check, the script still shows the configured profile.
 
 <Figure caption="The AWS part shown while the token is valid, gone the moment it expires.">
   <Credentials />
@@ -125,7 +139,7 @@ Files got the same treatment. Every file the script writes is an event that Spot
 
 **Separate fields with `\x1f`, not tab.** Bash `read` treats tab as whitespace and merges a run of them. One empty field shifts every value after it, and my line once said `57598%`. The ASCII unit separator isn't whitespace, so empty fields stay put.
 
-<Figure caption="The first seven of the line's 22 fields, with the 1M context tag empty. Same mechanism as the 57598%, different numbers.">
+<Figure caption="The first seven fields, with the 1M context tag empty. Same mechanism as the 57598%, different numbers.">
   <SeparatorBug />
 </Figure>
 
@@ -158,7 +172,7 @@ The demo runs the real script against made-up sessions in a throwaway HOME. A sc
 
 ## Install
 
-Needs `bash`, `jq` and `git`.
+Needs `bash`, `awk`, `jq` and Git 2.31 or newer.
 
 ```sh
 git clone --depth 1 https://github.com/my-neme-eh-jeff/ai-experiments.git
@@ -195,7 +209,11 @@ Add to `~/.claude/settings.json`:
 }
 ```
 
-`CLAUDE_STATUSLINE_CODE_DIR` is the folder your repos live in, one level deep (`~/code/<repo>`). It defaults to `~/code`, and repos outside it aren't tracked. If the status line doesn't pick it up from `env`, export it in your shell profile instead.
+`CLAUDE_STATUSLINE_CODE_DIR` is the folder your repos live in, directly (`~/code/<repo>`) or grouped in a subfolder (`~/code/<group>/<repo>`). It defaults to `~/code`, and repos outside it aren't tracked. If the status line doesn't pick it up from `env`, export it in your shell profile instead.
+
+To label AWS organizations, set `CLAUDE_STATUSLINE_AWS_ORGS` to a JSON object in your shell or Claude Code environment. For example, `{"https://example.invalid/start":"Sandbox"}` gives the demo profile its label.
+
+The keys are the exact `sso_start_url` values from your local AWS config. Labels can contain up to 48 ASCII letters, digits, spaces, dots, underscores or hyphens.
 
 ## What it reads and writes
 

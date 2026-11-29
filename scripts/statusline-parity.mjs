@@ -76,6 +76,11 @@ const scenarios = {
     ],
   }),
   "sso-valid": { ...limit(20, 9000, 10, 400000), kube: demo.kube },
+  "sso-org": {
+    ...limit(20, 9000, 10, 400000),
+    kube: demo.kube,
+    aws: { ...demo.aws, org: "Sandbox" },
+  },
   "sso-expired": {
     ...limit(20, 9000, 10, 400000),
     kube: demo.kube,

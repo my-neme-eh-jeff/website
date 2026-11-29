@@ -19,7 +19,7 @@ export const Credentials = component$(() => {
       <Statusline
         state={quiet({
           kube: demo.kube,
-          aws: { ...demo.aws, ssoValid: valid },
+          aws: { ...demo.aws, org: "Sandbox", ssoValid: valid },
         })}
       />
 
@@ -29,7 +29,7 @@ export const Credentials = component$(() => {
         </span>
         {"{\n"}
         <span class="text-muted">{'  "accessToken": "…",'}</span>
-        <span class="text-muted">{"        ← never read\n"}</span>
+        <span class="text-muted">{"        ← unused\n"}</span>
         {"  "}
         <span class="text-accent">"expiresAt"</span>
         {': "…"'}
