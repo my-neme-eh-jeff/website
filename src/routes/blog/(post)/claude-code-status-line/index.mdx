@@ -99,13 +99,15 @@ I went through a lot here. There were chips for every window, a pie chart and a 
   <Forecast />
 </Figure>
 
-### What my installed version adds
+### Reading a local usage snapshot
 
 The demo above uses the two windows Claude Code sends on stdin. On my Mac a background job also keeps a local usage history. That lets me answer a different question: if I switch models, does the limit follow me? A spent window for the model I'm using gets the first slot. A spent window for another model can appear lower down. A credit balance can be low while the current session still has room.
 
 The forecast on my Mac uses two readings from the same window at least ten minutes apart. If a window resets early or a credit cap changes, the line keeps a short note for an hour. A free reset earns space beside a five-hour or weekly limit it could clear.
 
-The easiest failure to miss was a perfectly quiet line. A killed refresh had left a lock behind, so every open session assumed somebody else was fetching usage. The snapshot went stale for 22 days. The refresher now records who owns the lock and when it last tried. A dead owner can be replaced, failed attempts wait five minutes before retrying, and the renderer ignores account figures older than an hour. The public script and the figures here work from the session payload without signing in to fetch account usage.
+The easiest failure to miss was a perfectly quiet line. A killed refresh had left a lock behind, so every open session assumed somebody else was fetching usage. The snapshot went stale for 22 days. The refresher now records who owns the lock and when it last tried. A dead owner can be replaced, failed attempts wait five minutes before retrying, and the renderer ignores account figures older than an hour. The public renderer can now read the same snapshot. Set `CLAUDE_STATUSLINE_USAGE_FILE` to the path of a JSON file your usage tracker writes. The renderer reads it locally. A fresh cached window takes priority over the same window in the session payload. If the file is missing, malformed or over an hour old, the ordinary session windows still appear.
+
+Run `bash demo/render.sh cached-usage` to try it offline. The example has a spent five-hour window, $42 used from a $50 credit cap, and a free reset. Only the five-hour window gets a blocking mark.
 
 ## Context goes green to red
 
@@ -168,7 +170,7 @@ bash demo/render.sh            # calm, heating, wall
 bash demo/render.sh limit-ranked session-a sso-expired
 ```
 
-The demo runs the real script against made-up sessions in a throwaway HOME. A screenshot of my own terminal would show a real cluster, account ID and repo names. The figures on this page use the same made-up sessions, drawn by a port of the script's rules that renders every demo scenario identically.
+The demo runs the real script against made-up sessions in a throwaway HOME. A screenshot of my own terminal would show a real cluster, account ID and repo names. The figures on this page use the same made-up sessions, drawn by a port of the script's rules checked against the script for the scenarios shown here.
 
 ## Install
 
@@ -219,6 +221,7 @@ The keys are the exact `sso_start_url` values from your local AWS config. Labels
 
 - **Reads:**
   - the JSON Claude Code pipes in;
+  - the local usage snapshot, if you set `CLAUDE_STATUSLINE_USAGE_FILE`;
   - `current-context` from your kubeconfig;
   - the active `AWS_PROFILE` block in `~/.aws/config`;
   - `expiresAt` from that profile's SSO cache;
@@ -226,7 +229,7 @@ The keys are the exact `sso_start_url` values from your local AWS config. Labels
 - **Writes:** only under `~/.cache/claude-statusline/`. The hook deletes files older than 14 days, at most once a day.
 - **Never:** makes a network call or prints a token.
 
-Limits come from the `rate_limits` field Claude Code sends, which appears on Pro and Max plans after the first response. Without it, the limit block doesn't show.
+Claude Code supplies the standard windows in its `rate_limits` field. A fresh local snapshot can supply meters even when that field is absent.
 
 ## See also
 

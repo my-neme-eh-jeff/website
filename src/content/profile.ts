@@ -392,7 +392,7 @@ export const posts: Post[] = [
     summary:
       "A Claude Code status line that stays quiet until something can stop you: what it shows, what it refuses to show, and the bugs that decided both.",
     repo: "https://github.com/my-neme-eh-jeff/ai-experiments/tree/main/claude-statusline",
-    minutes: 10,
+    minutes: 11,
     // demo/states.png from that folder, cropped to 1200x630:
     //   sips -c 1680 3200 --cropOffset 60 0 states.png --out c.png
     //   sips -z 630 1200 c.png && sips -s format jpeg -s formatOptions 82 c.png --out cover.jpg
