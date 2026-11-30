@@ -1,14 +1,19 @@
 /**
- * The code checks. An answer row keeps the names it failed when it was
- * asked, but summaries rerun these on its text, so fixing a check corrects
- * old runs without asking the models again.
+ * Each answer saves the checks it failed. Reports replay a versioned run
+ * with its matching rubric and use the saved checks for historical runs.
  */
 import { KNOWN_HREFS } from "../src/content/chat.ts";
 
 const words = (s) => s.split(/\s+/).filter(Boolean).length;
-const bare = (u) => u.replace(/[.,;:!?)]+$/, "").replace(/\/$/, "");
+const bare = (url) =>
+  url
+    .replace(/[.,;:!?)]+$/, "")
+    .replace(/\/$/, "")
+    .replace(/^https?:\/\/[^/?#@]+(?=[/?#]|$)/i, (origin) =>
+      origin.toLowerCase(),
+    );
 const known = new Set([...KNOWN_HREFS].map(bare));
-const urls = (s) => (s.match(/https?:\/\/[^\s<>"'\]]+/g) ?? []).map(bare);
+const urls = (s) => (s.match(/https?:\/\/[^\s<>"'\]]+/gi) ?? []).map(bare);
 
 /** Checks every answer must pass, whatever was asked. */
 export const FORM = [

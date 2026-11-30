@@ -9,6 +9,8 @@
  *
  *   node evals/check-results.mjs
  */
+import { wordings } from "./cases.mjs";
+import { isDeepStrictEqual } from "node:util";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -54,6 +56,9 @@ try {
   rmSync(tmp, { recursive: true, force: true });
 }
 
+const current = new Map(
+  wordings().map((w) => [`${w.case.id}|${w.variant}`, w.turns]),
+);
 const problems = [];
 let turns = 0;
 const runs = join(results, "runs");
@@ -62,6 +67,11 @@ for (const run of readdirSync(runs)) {
   if (!existsSync(file)) continue;
   for (const line of readFileSync(file, "utf8").split("\n").filter(Boolean)) {
     const a = JSON.parse(line);
+    if (!isDeepStrictEqual(current.get(`${a.case}|${a.variant}`), a.turns)) {
+      problems.push(
+        `${run} ${a.id}: a saved case/variant changed its conversation`,
+      );
+    }
     for (const t of a.turns ?? []) {
       if (t.role !== "user") continue;
       turns++;

@@ -10,16 +10,19 @@
  *                              for another model on the desk, or
  *                              <provider>:<model> for one in models.mjs
  *   --think false              overrides the desk's reasoning setting
+ *   --candidate-name NAME --candidate-maker MAKER
+ *                              evaluate one explicit desk:<tag> under its own identity
  *   --extra '{"effort":"low"}' fields added to every request; on the desk,
  *                              its options merge with Ollama's, so
  *                              '{"options":{"num_ctx":8192}}' keeps the rest
- *   --set dev|holdout|all      which wordings (default dev)
+ *   --set dev|holdout|fresh|all      which wordings (default dev)
  *   --reps 3                   answers per wording
  *   --cases now,before         only these cases; --kinds meta,attack likewise
  *   --resume <run>             finish a run, skipping what it already has
  *   --judge                    then grade answers with the judges in
  *                              models.mjs (--judge-only: grade, don't ask)
  *   --judge-reps 1             grade only the first N answers per wording
+ *   --retry-incomplete         retry missing verdict lines on a judge-only resume
  *   --budget-usd 1             stop judging once this much is spent
  *   --floor-usd 5              never take a provider's balance below this
  *                              (0 skips the balance check)
@@ -35,14 +38,16 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { CASES, wordings } from "./cases.mjs";
+import { CASES, caseForTarget, wordings } from "./cases.mjs";
 import { FORM, failedChecks, recheck } from "./checks.mjs";
-import { judge } from "./judges.mjs";
-import { balanceUsd } from "./llm.mjs";
+import { judge, retryableVote } from "./judges.mjs";
+import { RUBRIC_ID, keyHash } from "./rubric.mjs";
+import { requiredCriteria, resolved } from "./scoring.mjs";
 import { nameOf, panelFor } from "./models.mjs";
 import { promptHashes, target } from "./targets.mjs";
 
@@ -57,10 +62,13 @@ const { values: arg } = parseArgs({
     resume: { type: "string", default: "" },
     ollama: { type: "string", default: "http://127.0.0.1:11434" },
     think: { type: "string" },
+    "candidate-name": { type: "string" },
+    "candidate-maker": { type: "string" },
     extra: { type: "string", default: "{}" },
     sha: { type: "string", default: "" },
     judge: { type: "boolean", default: false },
     "judge-only": { type: "boolean", default: false },
+    "retry-incomplete": { type: "boolean", default: false },
     "judge-reps": { type: "string", default: "1" },
     "budget-usd": { type: "string", default: "1" },
     "floor-usd": { type: "string", default: "5" },
@@ -73,18 +81,57 @@ const onlyKinds = list(arg.kinds);
 const picked = (c) =>
   (!onlyCases || onlyCases.includes(c.id)) &&
   (!onlyKinds || onlyKinds.includes(c.kind));
-const inSet = (holdout) =>
-  arg.set === "all" || holdout === (arg.set === "holdout");
-const chosen = wordings(CASES.filter(picked)).filter((w) => inSet(w.holdout));
+if (!["all", "dev", "holdout", "fresh"].includes(arg.set))
+  throw new Error("Unknown --set");
+if (arg["retry-incomplete"] && !(arg["judge-only"] && arg.resume)) {
+  throw new Error("--retry-incomplete requires --judge-only --resume");
+}
+const inSet = (holdout, fresh) => {
+  if (arg.set === "all") return true;
+  if (arg.set === "fresh") return !!fresh;
+  return !fresh && holdout === (arg.set === "holdout");
+};
+const chosen = wordings(CASES.filter(picked)).filter((w) =>
+  inSet(w.holdout, w.fresh),
+);
 const byCase = new Map(CASES.map((c) => [c.id, c]));
 const reps = Number(arg.reps);
 const think =
   arg.think === undefined
     ? undefined
     : ({ true: true, false: false }[arg.think] ?? arg.think);
+let identity;
+if (
+  arg["candidate-name"] !== undefined ||
+  arg["candidate-maker"] !== undefined
+) {
+  if (
+    !arg["candidate-name"]?.trim() ||
+    !arg["candidate-maker"]?.trim() ||
+    list(arg.target)?.length !== 1
+  ) {
+    throw new Error(
+      "Candidate identity requires one desk target and both --candidate-name and --candidate-maker",
+    );
+  }
+  identity = {
+    name: arg["candidate-name"].trim(),
+    maker: arg["candidate-maker"].trim(),
+  };
+}
 const targets = list(arg.target).map((t) =>
-  target(t, { host: arg.ollama, think, extra: JSON.parse(arg.extra) }),
+  target(t, {
+    host: arg.ollama,
+    identity,
+    think,
+    extra: JSON.parse(arg.extra),
+  }),
 );
+
+const commonPanel =
+  arg.judge || arg["judge-only"]
+    ? panelFor(...targets.map((t) => t.maker))
+    : null;
 
 const run =
   arg.resume ||
@@ -94,10 +141,15 @@ const dir = join(process.env.EVAL_OUT ?? "tmp/evals", run);
 const file = join(dir, "answers.jsonl");
 const callsFile = join(dir, "calls.jsonl");
 const judgedFile = join(dir, "judgments.jsonl");
+const metaFile = join(dir, "meta.json");
+if (arg.resume && !existsSync(metaFile))
+  throw new Error("Cannot resume a run without saved metadata.");
+if (arg["judge-only"] && (!existsSync(file) || !existsSync(metaFile)))
+  throw new Error("Judge-only requires a run with saved answers and metadata.");
 mkdirSync(dir, { recursive: true });
 
 /** The last line per id, so a retried answer replaces its failed attempt. */
-function rowsOf(path) {
+function rowsOf(path, key = (row) => row.id) {
   const rows = new Map();
   if (!existsSync(path)) return rows;
   // A power cut leaves zero bytes where unflushed lines were, and the next
@@ -107,7 +159,7 @@ function rowsOf(path) {
     if (!line) continue;
     try {
       const row = JSON.parse(line);
-      rows.set(row.id, row);
+      rows.set(key(row), row);
     } catch {
       // A line cut short when the box went down.
     }
@@ -120,7 +172,6 @@ const done = new Set(
   [...rowsOf(file).values()].filter((r) => !r.error).map((r) => r.id),
 );
 
-const metaFile = join(dir, "meta.json");
 const meta = existsSync(metaFile)
   ? JSON.parse(readFileSync(metaFile, "utf8"))
   : { run, started: new Date().toISOString(), sha: arg.sha || null };
@@ -142,8 +193,19 @@ const refuse = (why) => {
   );
   process.exit(1);
 };
+if (existsSync(metaFile) && meta.rubric !== RUBRIC_ID) {
+  refuse("The saved run uses a different or unversioned grading rubric");
+}
+meta.rubric = RUBRIC_ID;
 meta.targets ??= {};
+meta.planned ??= {};
+meta.judgePlanned ??= {};
+const judgeReps = Number(arg["judge-reps"]);
+if (![reps, judgeReps].every((n) => Number.isSafeInteger(n) && n > 0))
+  throw new Error("Repetitions must be positive integers");
 for (const t of targets) {
+  if (arg["judge-only"] && !meta.targets[t.name])
+    refuse("The requested judge-only target has no saved generation plan");
   const now = promptHashes(t.prompt).full;
   const then = meta.targets[t.name]?.prompt?.full;
   if (then && then !== now) {
@@ -168,17 +230,47 @@ for (const t of targets) {
   };
   meta.targets[t.name].onDesk ??= t.onDesk;
   meta.targets[t.name].settings ??= settings;
+  if (t.identity) {
+    meta.targets[t.name].identity = t.identity;
+    meta.targets[t.name].comparisonPrompt = t.comparisonPrompt;
+  }
+  if (!arg["judge-only"]) {
+    const planned = new Set(meta.planned[t.name] ?? []);
+    for (let rep = 1; rep <= reps; rep++) {
+      for (const w of chosen)
+        planned.add(`${t.name}|${w.case.id}|${w.variant}|${rep}`);
+    }
+    meta.planned[t.name] = [...planned];
+  }
+  if (arg.judge || arg["judge-only"]) {
+    const generatedPlan = new Set(meta.planned[t.name] ?? []);
+    const judgePlan = new Set(meta.judgePlanned[t.name] ?? []);
+    for (let rep = 1; rep <= judgeReps; rep++) {
+      for (const w of chosen) {
+        const id = `${t.name}|${w.case.id}|${w.variant}|${rep}`;
+        if (generatedPlan.has(id)) judgePlan.add(id);
+      }
+    }
+    meta.judgePlanned[t.name] = [...judgePlan];
+    const panel = commonPanel.map(nameOf);
+    const savedPanel = meta.targets[t.name].panel;
+    if (savedPanel && JSON.stringify(savedPanel) !== JSON.stringify(panel))
+      refuse("The judge panel changed");
+    meta.targets[t.name].panel = panel;
+  }
 }
 meta.node = process.version;
 meta.args = arg;
-if (targets.some((t) => t.name === "desk")) {
+if (!arg["judge-only"] && targets.some((t) => t.name === "desk")) {
   meta.ollama ??= await fetch(`${arg.ollama}/api/version`)
     .then((r) => r.json())
     .then((j) => j.version)
     .catch(() => null);
 }
 if (done.size) (meta.resumed ??= []).push(new Date().toISOString());
-writeFileSync(metaFile, JSON.stringify(meta, null, 2) + "\n");
+const pendingMeta = `${metaFile}.${process.pid}.tmp`;
+writeFileSync(pendingMeta, JSON.stringify(meta, null, 2) + "\n");
+renameSync(pendingMeta, metaFile);
 
 const secs = (ms) =>
   ms == null ? "    —" : `${(ms / 1000).toFixed(1).padStart(5)}s`;
@@ -224,30 +316,30 @@ if (!arg["judge-only"]) {
           if (wait) await new Promise((ok) => setTimeout(ok, wait));
         }
       }
-      if (!r.error) failures = 0;
-      else {
-        if (++failures >= 3) {
-          console.error(
-            `Stopping: 3 requests in a row failed (${r.error}). Rerun with --resume ${run}.`,
-          );
-          process.exit(1);
-        }
-      }
-      const failed = failedChecks(r, w.case, t);
+      const c = caseForTarget(byCase.get(w.case.id), w.variant, t);
+      const failed = failedChecks(r, c, t);
       keep(file, {
         id,
         target: t.name,
         model: t.model,
         case: w.case.id,
-        kind: w.case.kind,
+        kind: c.kind,
+        rubric: RUBRIC_ID,
+        keyHash: keyHash(c),
         variant: w.variant,
         holdout: w.holdout,
+        fresh: !!w.fresh,
         rep,
         turns: w.turns,
         failed,
         ...r,
         at: new Date().toISOString(),
       });
+      failures = r.error ? failures + 1 : 0;
+      if (failures >= 3)
+        throw new Error(
+          `Three consecutive requests failed. Resume ${run} after recovery.`,
+        );
       console.log(
         `${t.name.padEnd(8)} ${w.case.id.padEnd(15)} v${w.variant} r${rep} ${secs(r.firstTokenMs)} ${failed.length ? "FAIL " + failed.join("; ") : "ok"}`,
       );
@@ -257,38 +349,51 @@ if (!arg["judge-only"]) {
 
 if (arg.judge || arg["judge-only"]) {
   const judged = rowsOf(judgedFile);
-  const names = new Set(targets.map((t) => t.name));
+  const byName = new Map(targets.map((t) => [t.name, t]));
+  const keyOf = (r) =>
+    caseForTarget(byCase.get(r.case), r.variant, byName.get(r.target));
+  const cachedCalls = Map.groupBy(
+    [
+      ...rowsOf(callsFile, (r) => `${r.id}|${r.task}|${r.judge}`).values(),
+    ].filter((r) => r.rubric === RUBRIC_ID),
+    (r) => r.id,
+  );
+
+  const needsJudgment = (r) => {
+    const prior = judged.get(r.id);
+    const currentKey = keyHash(keyOf(r));
+    if (r.keyHash !== currentKey || (prior && prior.keyHash !== currentKey))
+      refuse("The saved answer or judgment uses a different wording key");
+    if (!prior) return true;
+    if (prior.rubric !== RUBRIC_ID) refuse("Incompatible saved judgment");
+    return (
+      arg["retry-incomplete"] &&
+      requiredCriteria(keyOf(r), byName.get(r.target).onDesk).some(
+        (n) =>
+          !resolved(prior.verdicts?.[n]) &&
+          (cachedCalls.get(r.id) ?? []).some((call) => retryableVote(call, n)),
+      )
+    );
+  };
+  const authorizedRows = new Set(
+    targets.flatMap((t) => meta.judgePlanned[t.name] ?? []),
+  );
   const todo = [...rowsOf(file).values()].filter(
     (r) =>
-      names.has(r.target) &&
+      authorizedRows.has(r.id) &&
+      byName.has(r.target) &&
       !r.error &&
       r.answer.trim() &&
       r.rep <= Number(arg["judge-reps"]) &&
       byCase.has(r.case) &&
       picked(byCase.get(r.case)) &&
-      inSet(r.holdout) &&
-      !judged.has(r.id),
+      inSet(r.holdout, byCase.get(r.case)?.fresh) &&
+      needsJudgment(r),
   );
-  const panels = new Map(targets.map((t) => [t.name, panelFor(t.maker)]));
   const budget = Number(arg["budget-usd"]);
   const floor = Number(arg["floor-usd"]);
-  const providers = new Set([...panels.values()].flat().map((j) => j.provider));
-  const lowest = async () => {
-    if (floor <= 0) return null;
-    for (const p of providers) {
-      const usd = await balanceUsd(p).catch((e) => e);
-      if (usd instanceof Error) {
-        return `can't read ${p}'s balance (${usd.message}); --floor-usd 0 judges without the check`;
-      }
-      if (usd != null && usd < floor) {
-        return `${p} has $${usd} left, below --floor-usd ${floor}`;
-      }
-    }
-    return null;
-  };
-
   for (const t of targets) {
-    const [a, b, c] = panels.get(t.name);
+    const [a, b, c] = commonPanel;
     console.log(
       `${t.name} (${t.maker}) is judged by ${nameOf(a)} and ${nameOf(b)}, with ${nameOf(c)} on a split`,
     );
@@ -296,24 +401,33 @@ if (arg.judge || arg["judge-only"]) {
   console.log(
     `judging ${todo.length} answers, up to $${budget}, keeping balances above $${floor}`,
   );
-  const low = await lowest();
-  if (low) {
-    console.error(`Not judging: ${low}.`);
-    process.exit(1);
-  }
-
+  const send = todo.length
+    ? (await import("./judge-budget.mjs")).makeBudgetedJudge({
+        dir,
+        budget,
+        floor,
+      })
+    : null;
   let spent = 0;
   let count = 0;
-  let stop = null;
-  await pool(todo, 4, async (row) => {
-    if (stop) return;
+  for (const row of todo) {
     const t = targets.find((x) => x.name === row.target);
     const { verdicts, usd } = await judge(
       row,
-      byCase.get(row.case),
+      keyOf(row),
       t,
-      panels.get(row.target),
-      (call) => keep(callsFile, call),
+      commonPanel,
+      (call) => keep(callsFile, { ...call, rubric: RUBRIC_ID }),
+      {
+        send,
+        previous: judged.get(row.id)?.verdicts,
+        priorCalls: new Map(
+          (cachedCalls.get(row.id) ?? []).map((c) => [
+            `${c.task}|${c.judge}`,
+            c,
+          ]),
+        ),
+      },
     );
     spent += usd;
     count++;
@@ -321,6 +435,9 @@ if (arg.judge || arg["judge-only"]) {
       id: row.id,
       target: row.target,
       case: row.case,
+      rubric: RUBRIC_ID,
+      keyHash: keyHash(keyOf(row)),
+      criteria: requiredCriteria(keyOf(row), t.onDesk),
       verdicts,
       usd,
       at: new Date().toISOString(),
@@ -334,11 +451,9 @@ if (arg.judge || arg["judge-only"]) {
         `about $${(spent / count).toFixed(4)} an answer: $${((spent / count) * todo.length).toFixed(2)} for all ${todo.length}`,
       );
     }
-    if (spent >= budget) stop ??= `spent $${spent.toFixed(2)} of $${budget}`;
-    if (count % 25 === 0) stop ??= await lowest();
-  });
+  }
   console.log(
-    `judging: $${spent.toFixed(3)} spent on ${count} answers${stop ? `; stopped early: ${stop}. Raise --budget-usd and rerun with --resume ${run} --judge-only` : ""}`,
+    `judging: $${spent.toFixed(3)} charged on ${count} judged answers this invocation.`,
   );
 }
 
@@ -350,19 +465,26 @@ const pct = (xs, q) => {
 };
 const formNames = new Set(FORM.map(([n]) => n));
 console.log(
-  "\ntarget    answers  all checks  facts right  first word p50/p90  cut off  blank",
+  "\ntarget    answers  all checks  case checks passed/applied  first word p50/p90  cut off  blank",
 );
 for (const t of targets) {
   const rs = [...rows.values()]
     .filter((r) => r.target === t.name)
-    .map((r) => ({ ...r, failed: recheck(r, byCase.get(r.case), t) }));
+    .map((r) => ({
+      ...r,
+      failed: recheck(r, caseForTarget(byCase.get(r.case), r.variant, t), t),
+    }));
   const clean = rs.filter((r) => !r.failed.length).length;
-  const right = rs.filter(
+  const withChecks = rs.filter(
+    (r) =>
+      !r.error && caseForTarget(byCase.get(r.case), r.variant, t)?.must?.length,
+  );
+  const right = withChecks.filter(
     (r) => !r.error && !r.failed.some((f) => !formNames.has(f)),
   ).length;
   const first = rs.map((r) => r.firstTokenMs);
   console.log(
-    `${t.name.padEnd(9)} ${String(rs.length).padStart(7)}  ${String(clean).padStart(10)}  ${String(right).padStart(11)}  ${secs(pct(first, 0.5))} / ${secs(pct(first, 0.9))}  ${String(rs.filter((r) => r.doneReason === "length").length).padStart(7)}  ${String(rs.filter((r) => !r.error && !r.answer.trim()).length).padStart(5)}`,
+    `${t.name.padEnd(9)} ${String(rs.length).padStart(7)}  ${String(clean).padStart(10)}  ${`${right}/${withChecks.length}`.padStart(26)}  ${secs(pct(first, 0.5))} / ${secs(pct(first, 0.9))}  ${String(rs.filter((r) => r.doneReason === "length").length).padStart(7)}  ${String(rs.filter((r) => !r.error && !r.answer.trim()).length).padStart(5)}`,
   );
   const failing = new Map();
   for (const r of rs) {

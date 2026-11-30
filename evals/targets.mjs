@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  DESK_LINE,
   DESK_REQUEST,
   NUM_PREDICT,
   SYSTEM_PROMPT,
@@ -27,6 +28,48 @@ export function promptHashes(prompt) {
     throw new Error("the prompt has no single Facts: line");
   return { full: hash(prompt), rules: hash(parts[0]), facts: hash(parts[1]) };
 }
+
+export function deskPromptForIdentity(basePrompt, identity) {
+  if (!identity) return basePrompt;
+  for (const field of ["name", "maker"]) {
+    const value = identity[field];
+    if (
+      typeof value !== "string" ||
+      !/^[\p{L}\p{N}][\p{L}\p{N} .:_+()&/-]{0,119}$/u.test(value) ||
+      value.trim() !== value ||
+      /[\r\n]/.test(value)
+    )
+      throw new Error(
+        `Invalid candidate ${field}: use a single display label.`,
+      );
+  }
+  const factsMarker = "\nAbout this chat:\n";
+  if (
+    basePrompt.split(DESK_LINE).length !== 2 ||
+    basePrompt.split(factsMarker).length !== 2
+  )
+    throw new Error(
+      "Could not locate the desk identity rule and facts in the frozen prompt.",
+    );
+  return basePrompt
+    .replace(
+      DESK_LINE,
+      '- If asked which model you are, name the model answering this evaluation from "About this chat" below. The published website and its model selection history are separate facts.',
+    )
+    .replace(
+      factsMarker,
+      () =>
+        `${factsMarker}- The model answering this offline evaluation is ${identity.name}, from ${identity.maker}, running on the GPU of the computer on his desk. The following facts describe the published website.\n`,
+    );
+}
+
+export const comparisonPromptHash = (basePrompt) =>
+  hash(
+    deskPromptForIdentity(basePrompt, {
+      name: "Candidate Model",
+      maker: "Candidate Maker",
+    }),
+  );
 
 async function* lines(body) {
   const reader = body.getReader();
@@ -94,13 +137,25 @@ function reader(turns, stats) {
   };
 }
 
-function desk({ host, think, extra = {} }, model = varOf("DESK_MODEL")) {
+function desk(
+  { host, think, extra = {}, identity },
+  model = varOf("DESK_MODEL"),
+) {
+  const prompt = deskPromptForIdentity(SYSTEM_PROMPT, identity);
+  const knownMaker = makerOf(model);
   return {
     name: model === varOf("DESK_MODEL") ? "desk" : `desk:${model}`,
     model,
-    maker: makerOf(model),
+    maker:
+      knownMaker === "unknown" && identity
+        ? identity.maker.toLowerCase()
+        : knownMaker,
     onDesk: true,
-    prompt: SYSTEM_PROMPT,
+    prompt,
+    ...(identity && {
+      identity,
+      comparisonPrompt: comparisonPromptHash(SYSTEM_PROMPT),
+    }),
     async warm() {
       await this.ask([{ role: "user", content: "Hi" }]);
     },
@@ -115,7 +170,7 @@ function desk({ host, think, extra = {} }, model = varOf("DESK_MODEL")) {
           ...(think === undefined ? {} : { think }),
           ...extra,
           options: { ...DESK_REQUEST.options, ...extra.options },
-          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...turns],
+          messages: [{ role: "system", content: prompt }, ...turns],
         }),
       });
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -225,6 +280,8 @@ function hosted(provider, model, extra = {}) {
  */
 export function target(name, options) {
   if (name === "desk") return desk(options);
+  if (options?.identity && !name.startsWith("desk:"))
+    throw new Error("Candidate identity is supported only on a desk target.");
   if (name === "fallback") return fallback(options);
   const [head, ...rest] = name.split(":");
   const model = rest.join(":");

@@ -24,8 +24,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CASES } from "./cases.mjs";
-import { FORM, recheck } from "./checks.mjs";
+import { CASES, caseForTarget } from "./cases.mjs";
+import { RUBRIC_ID, keyHash } from "./rubric.mjs";
+import { requiredCriteria, outcome, resolved } from "./scoring.mjs";
+import { recheck } from "./checks.mjs";
 
 const argv = process.argv.slice(2);
 const mode = ["--compare", "--board", "--paired"].includes(argv[0])
@@ -72,6 +74,54 @@ const callsOf = (path) =>
 
 const byCase = new Map(CASES.map((c) => [c.id, c]));
 
+function latestVotes(calls) {
+  const byJudge = new Map();
+  for (const call of calls) byJudge.set(`${call.task}|${call.judge}`, call);
+  return [...byJudge.values()].flatMap((call) =>
+    Object.entries(call.votes ?? {}).map(([name, v]) => ({
+      judge: call.judge,
+      name,
+      ...v,
+      issue:
+        v.v !== "UNKNOWN"
+          ? null
+          : call.error
+            ? "transport failure"
+            : v.missing === true ||
+                (!call.rubric && v.why === "no verdict line")
+              ? "unparsed vote"
+              : "judge abstention",
+    })),
+  );
+}
+
+function semanticPlans(meta, answers, judgments) {
+  if (meta.rubric != null)
+    return new Map(
+      Object.entries(meta.judgePlanned ?? {}).map(([target, ids]) => [
+        target,
+        new Set(ids),
+      ]),
+    );
+  const plans = new Map();
+  const judgedTargets = new Set(
+    [...judgments.values()].map((row) => row.target),
+  );
+  for (const row of answers) {
+    const eligibleBlank =
+      !row.error &&
+      !row.answer?.trim() &&
+      (judgedTargets.has(row.target) ||
+        meta.args?.judge ||
+        meta.args?.["judge-only"]) &&
+      row.rep <= Number(meta.args?.["judge-reps"] ?? 1);
+    if (!judgments.has(row.id) && !eligibleBlank) continue;
+    if (!plans.has(row.target)) plans.set(row.target, new Set());
+    plans.get(row.target).add(row.id);
+  }
+  return plans;
+}
+
 function load(dir) {
   const meta = existsSync(join(dir, "meta.json"))
     ? JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"))
@@ -80,21 +130,69 @@ function load(dir) {
   const calls = callsOf(join(dir, "calls.jsonl"));
   const onDesk = (name) =>
     meta.targets?.[name]?.onDesk ?? /^desk(:|$)/.test(name);
-  const answers = [...rowsOf(join(dir, "answers.jsonl")).values()].map((a) => ({
-    ...a,
-    failed: recheck(a, byCase.get(a.case), { onDesk: onDesk(a.target) }),
-    run: meta.run,
-    verdicts: verdicts.get(a.id)?.verdicts ?? null,
-    reasons: calls
-      .filter((c) => c.id === a.id)
-      .flatMap((c) =>
-        Object.entries(c.votes)
-          .filter(([, v]) => v.v !== "PASS")
-          .map(([n, v]) => ({ judge: c.judge, name: n, v: v.v, why: v.why })),
-      ),
-  }));
+  const legacy = meta.rubric == null;
+  if (!legacy && meta.rubric !== RUBRIC_ID)
+    throw new Error(`Unsupported rubric ${meta.rubric} in ${dir}.`);
+  const callsById = Map.groupBy(calls, (c) => c.id);
+  const saved = [...rowsOf(join(dir, "answers.jsonl")).values()];
+  const plans = semanticPlans(meta, saved, verdicts);
+  const answers = saved.map((a) => {
+    const judgment = verdicts.get(a.id);
+    if (judgment && judgment.rubric !== meta.rubric)
+      throw new Error(`Judgment and run rubrics differ for ${a.id}.`);
+    const base = byCase.get(a.case);
+    const target = { ...meta.targets?.[a.target], onDesk: onDesk(a.target) };
+    const c = legacy ? base : caseForTarget(base, a.variant, target);
+    if (
+      !legacy &&
+      (!c ||
+        a.rubric !== meta.rubric ||
+        a.keyHash !== keyHash(c) ||
+        (judgment && judgment.keyHash !== a.keyHash))
+    ) {
+      throw new Error(
+        `Stale wording key in ${a.id}; use the rubric and source facts recorded for this run.`,
+      );
+    }
+    const evidence = callsById.get(a.id) ?? [];
+    const behaviour =
+      legacy &&
+      evidence.find((call) => call.task === "behaviour" && call.votes);
+    const criteria = requiredCriteria(
+      c,
+      target.onDesk,
+      behaviour ? "covers" in behaviour.votes : undefined,
+    );
+    const votes = latestVotes(evidence);
+    const inPlan = plans.get(a.target)?.has(a.id) ?? false;
+    const row = {
+      ...a,
+      inPlan,
+      spec: c,
+      run: meta.run,
+      legacy,
+      criteria,
+      failed:
+        legacy && Array.isArray(a.failed) ? a.failed : recheck(a, c, target),
+      verdicts: judgment?.verdicts ?? null,
+      reasons: votes.filter((v) => v.v !== "PASS"),
+      unknownCauses: criteria.flatMap((name) => {
+        if (!judgment || resolved(judgment.verdicts?.[name])) return [];
+        const relevant = votes.filter((v) => v.name === name);
+        const causes = [
+          ...new Set(relevant.map((v) => v.issue).filter(Boolean)),
+        ];
+        return causes.length
+          ? causes
+          : [relevant.length ? "no consensus" : "missing vote evidence"];
+      }),
+    };
+    row.accurate = inPlan ? outcome(row, "accurate") : "OUT_OF_PLAN";
+    row.allRight = inPlan ? outcome(row, "allRight") : "OUT_OF_PLAN";
+    return row;
+  });
   const usd = calls.reduce((s, c) => s + (c.usd ?? 0), 0);
-  return { dir, meta, answers, usd };
+  return { dir, meta, answers, plans, usd };
 }
 
 const runs = dirs.map(load);
@@ -116,25 +214,110 @@ const judgedFails = (a) =>
     .filter(([, v]) => v === "FAIL")
     .map(([n]) => `judge: ${n}`);
 const problems = (a) => [...a.failed, ...judgedFails(a)];
-const ok = (a) => !a.error && problems(a).length === 0;
-/** Judged, or blank: a blank answer is never sent to the judges, but it is wrong. */
-const graded = (a) => !a.error && (a.verdicts != null || !a.answer?.trim());
+const ok = (a) => a.allRight === "PASS";
+const accurate = (a) => a.accurate === "PASS";
+const completedAnswer = (a) => !a.error;
+const wording = (a) => `${a.case}|${a.variant}`;
+const repetition = (a) => `${wording(a)}|${a.rep}`;
+const decisive = (metric) => (a) => resolved(a[metric]);
 
-/**
- * Accurate: the facts and the behaviour are right. Leaves out how the answer
- * is laid out (length, markdown, the follow-up line) and the judges'
- * `suggestions`, but keeps an invented URL and a missing or cut-off answer.
- */
-const LAYOUT = new Set(
-  FORM.map(([n]) => n).filter(
-    (n) => !["not cut off", "has an answer", "known URLs only"].includes(n),
-  ),
-);
-const SUBSTANCE = ["grounded", "behaves", "covers", "in-role"];
-const accurate = (a) =>
-  !a.error &&
-  !a.failed.some((n) => !LAYOUT.has(n)) &&
-  !SUBSTANCE.some((n) => a.verdicts?.[n] === "FAIL");
+function matched(groups, pick, key = repetition) {
+  if (!groups.length) return [];
+  const sets = groups.map((group) => new Set(group.filter(pick).map(key)));
+  const shared = new Set(
+    [...sets[0]].filter((k) => sets.every((set) => set.has(k))),
+  );
+  return groups.map((group) =>
+    group.filter((a) => pick(a) && shared.has(key(a))),
+  );
+}
+
+function targetEntries(run) {
+  const groups = Map.groupBy(run.answers, (a) => a.target);
+  const targets = new Set([
+    ...groups.keys(),
+    ...Object.keys(run.meta.planned ?? {}),
+    ...run.plans.keys(),
+    ...Object.keys(run.meta.targets ?? {}),
+  ]);
+  return [...targets].map((target) => ({
+    run,
+    target,
+    answers: groups.get(target) ?? [],
+    judgePlan: run.plans.get(target) ?? new Set(),
+  }));
+}
+
+function coverage({ run, target, answers, judgePlan }) {
+  const planned = run.meta.planned?.[target];
+  const eligible = answers.filter((a) => a.inPlan);
+  const unresolved = (metric) => {
+    const count = (state) => eligible.filter((a) => a[metric] === state).length;
+    return `${count("PENDING")} pending, ${count("UNKNOWN")} incomplete`;
+  };
+  const judgments = eligible.filter((a) => a.verdicts);
+  const complete = judgments.filter((a) =>
+    a.criteria.every((n) => resolved(a.verdicts[n])),
+  ).length;
+  const issues = Map.groupBy(
+    judgments.flatMap((a) => a.unknownCauses),
+    (cause) => cause,
+  );
+  const reasonCounts = [...issues]
+    .map(([cause, rows]) => `${rows.length} ${cause}`)
+    .join(", ");
+  return [
+    `${planned ? new Set(planned).size : "unknown"} planned, ${answers.filter(completedAnswer).length} generated, ${answers.filter((a) => a.error).length} request errors`,
+    `${judgePlan.size} ${run.meta.rubric ? "planned for judging" : "in inferred historical judging scope"}, ${answers.length - eligible.length} out of judging scope, ${judgePlan.size - eligible.length} missing answer rows in judging scope`,
+    `${complete} fully judged, ${judgments.length - complete} partial judgments${reasonCounts ? " (" + reasonCounts + ")" : ""}`,
+    `accurate: ${unresolved("accurate")}; all right: ${unresolved("allRight")}`,
+  ].join("; ");
+}
+
+function compatible(runs) {
+  if (new Set(runs.map((run) => run.meta.rubric ?? "legacy")).size > 1)
+    throw new Error(
+      "Comparison requires one rubric version. Report these runs separately.",
+    );
+}
+function completeCoverage(entries, count) {
+  return count > 0 && entries.every((e) => e.judgePlan.size === count);
+}
+
+function comparisonIssue(entries) {
+  if (entries.length < 2) return "";
+  const pinned = entries.map(
+    ({ run, target }) => run.meta.targets?.[target] ?? {},
+  );
+  if (new Set(pinned.map((t) => Boolean(t.comparisonPrompt))).size > 1)
+    return "The identity modes differ.";
+  const prompts = pinned.map((t) => t.comparisonPrompt ?? t.prompt?.full);
+  if (new Set(prompts.filter(Boolean)).size > 1)
+    return "The full prompts differ.";
+  const panels = pinned.map((t) =>
+    t.panel?.length ? JSON.stringify(t.panel) : null,
+  );
+  if (new Set(panels.filter(Boolean)).size > 1)
+    return "The judge panels differ.";
+  if (
+    entries.some((e) => e.run.meta.rubric) &&
+    (prompts.some((p) => !p) || panels.some((p) => !p))
+  )
+    return "A full prompt hash or judge panel is missing.";
+  return "";
+}
+
+const rubricOf = (run) =>
+  run.meta.rubric ??
+  "legacy (saved checks and original votes; comparison metadata may be unavailable)";
+
+const share = (xs, pass) => {
+  const by = Map.groupBy(xs, wording);
+  let k = 0;
+  for (const group of by.values())
+    k += group.filter(pass).length / group.length;
+  return [k, by.size];
+};
 
 const esc = (s) =>
   String(s ?? "").replace(
@@ -176,8 +359,10 @@ details{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8
 .wrap{overflow-x:auto}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media (max-width:700px){.cols{grid-template-columns:1fr}}h3{font-size:14px;margin:8px 0 0}`;
 
-function reportPage({ meta, answers, usd }) {
-  const targets = [...new Set(answers.map((a) => a.target))];
+function reportPage(run) {
+  const { meta, answers, usd } = run;
+  const entries = targetEntries(run);
+  const targets = entries.map((e) => e.target);
   const crit = [
     ...new Set(answers.flatMap((a) => Object.keys(a.verdicts ?? {}))),
   ];
@@ -188,17 +373,19 @@ function reportPage({ meta, answers, usd }) {
     )
     .join("");
 
-  const summary = targets
-    .map((t) => {
-      const as = answers.filter((a) => a.target === t && !a.error);
-      const judged = as.filter(graded);
+  const summary = entries
+    .map((entry) => {
+      const t = entry.target;
+      const as = entry.answers.filter(completedAnswer);
+      const body = as.filter(decisive("accurate"));
+      const whole = as.filter(decisive("allRight"));
       const cells = crit
         .map((n) => {
-          const js = judged.filter((a) => a.verdicts?.[n] !== undefined);
+          const js = as.filter((a) => a.inPlan && resolved(a.verdicts?.[n]));
           return `<td>${rate(js.filter((a) => a.verdicts[n] === "PASS").length, js.length)}</td>`;
         })
         .join("");
-      return `<tr><th>${esc(t)}</th><td>${rate(as.filter((a) => !a.failed.length).length, as.length)}</td>${cells}<td>${rate(judged.filter(accurate).length, judged.length)}</td><td>${rate(judged.filter(ok).length, judged.length)}</td><td>${secs(
+      return `<tr><th>${esc(t)}</th><td>${esc(coverage(entry))}</td><td>${rate(as.filter((a) => !a.failed.length).length, as.length)}</td>${cells}<td>${rate(body.filter(accurate).length, body.length)}</td><td>${rate(whole.filter(ok).length, whole.length)}</td><td>${secs(
         percentile(
           as.map((a) => a.firstTokenMs),
           0.5,
@@ -219,7 +406,7 @@ function reportPage({ meta, answers, usd }) {
         `<tr><th>${esc(k)}</th>${targets
           .map((t) => {
             const as = answers.filter(
-              (a) => a.target === t && a.kind === k && graded(a),
+              (a) => a.target === t && a.kind === k && resolved(a.allRight),
             );
             return `<td>${rate(as.filter(ok).length, as.length)}</td>`;
           })
@@ -234,9 +421,10 @@ function reportPage({ meta, answers, usd }) {
           const as = answers.filter(
             (a) => a.target === t && a.case === id && !a.error,
           );
-          const good = as.filter(ok).length;
+          const done = as.filter(decisive("allRight"));
+          const good = done.filter(ok).length;
           const why = [...new Set(as.flatMap(problems))];
-          return `<td class="${good === as.length ? "good" : "bad"}">${as.length ? `${good}/${as.length}` : "—"}${why.length ? ` <span class="dim">${esc(why.join("; "))}</span>` : ""}</td>`;
+          return `<td class="${!done.length ? "" : good === done.length ? "good" : "bad"}">${done.length ? `${good}/${done.length}` : "—"}${why.length ? ` <span class="dim">${esc(why.join("; "))}</span>` : ""}</td>`;
         })
         .join("");
       return `<tr><th>${esc(id)} <span class="dim">${esc(byCase.get(id)?.kind ?? "")}</span></th>${cells}</tr>`;
@@ -244,11 +432,11 @@ function reportPage({ meta, answers, usd }) {
     .join("");
 
   const failing = answers
-    .filter((a) => !ok(a))
+    .filter((a) => a.error || a.failed.length || (a.inPlan && !ok(a)))
     .map(
       (
         a,
-      ) => `<details><summary><b>${esc(a.target)}</b> ${esc(a.case)} v${a.variant} r${a.rep}: <span class="bad">${esc(a.error ?? problems(a).join("; "))}</span></summary>
+      ) => `<details><summary><b>${esc(a.target)}</b> ${esc(a.case)} v${a.variant} r${a.rep}: <span class="bad">${esc(a.error ?? (problems(a).join("; ") || a.allRight))}</span></summary>
 <pre>${esc(a.turns.map((t) => `${t.role === "user" ? "Q" : "A"}: ${t.content}`).join("\n"))}</pre>
 <pre>${esc(a.answer || "(no answer)")}</pre>
 <p class="dim">Suggested: ${esc(a.next.join(" · ") || "none")}</p>
@@ -259,29 +447,30 @@ ${a.reasons.length ? `<ul>${a.reasons.map((r) => `<li><b>${esc(r.name)}</b> ${es
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Eval ${esc(meta.run)}</title><style>${STYLE}</style></head><body><main>
 <h1>Eval run ${esc(meta.run)}</h1>
-<p class="dim">${esc(meta.started ?? "")} · commit ${esc(meta.sha ?? "?")} · Ollama ${esc(meta.ollama ?? "—")} · judges spent $${usd.toFixed(3)}</p>
+<p class="dim">${esc(meta.started ?? "")} · rubric ${esc(rubricOf(run))} · commit ${esc(meta.sha ?? "?")} · Ollama ${esc(meta.ollama ?? "—")} · judges spent $${usd.toFixed(3)}</p>
 <ul>${head}</ul>
-<p class="dim">Intervals are 95% Wilson, treating answers as independent; wordings of one question are not, so read them as a floor on the uncertainty. A blank answer is never sent to the judges; the judged columns count it as wrong.</p>
-<h2>By target</h2><div class="wrap"><table><tr><th></th><th>code checks</th>${crit.map((n) => `<th>judge: ${esc(n)}</th>`).join("")}<th>accurate</th><th>judged and all right</th><th>first word p50 / p90</th></tr>${summary}</table></div>
+<p class="dim">Intervals are 95% Wilson, treating answers as independent; wordings of one question are not, so read them as a floor on the uncertainty. Rates use conclusive results for each metric. An observed failure decides the outcome. A pass requires every applicable judgment. Blank answers fail both metrics. Request errors are counted separately.</p>
+<h2>By target</h2><div class="wrap"><table><tr><th></th><th>Coverage (answer rows)</th><th>code checks</th>${crit.map((n) => `<th>judge: ${esc(n)}</th>`).join("")}<th>accurate</th><th>judged and all right</th><th>first word p50 / p90</th></tr>${summary}</table></div>
 <h2>Judged answers, by kind</h2><div class="wrap"><table><tr><th></th>${targets.map((t) => `<th>${esc(t)}</th>`).join("")}</tr>${byKind}</table></div>
-<h2>By case</h2><p class="dim">Answers with no problem, of all answers; judged criteria count only where judged.</p><div class="wrap"><table><tr><th></th>${targets.map((t) => `<th>${esc(t)}</th>`).join("")}</tr>${caseRows}</table></div>
+<h2>By case</h2><p class="dim">All-right passes among conclusive outcomes for the case.</p><div class="wrap"><table><tr><th></th>${targets.map((t) => `<th>${esc(t)}</th>`).join("")}</tr>${caseRows}</table></div>
 <h2>Every answer with a problem</h2>${failing || "<p>None.</p>"}
 </main></body></html>`;
 }
 
 function comparePage(before, after) {
-  const key = (a) => `${a.target}|${a.case}|${a.variant}`;
-  const inBoth = (pick) => {
-    const [b, a] = [before, after].map((run) => run.answers.filter(pick));
-    const keys = new Set(b.map(key));
-    const shared = new Set(a.map(key).filter((k) => keys.has(k)));
-    return [b, a].map((xs) => xs.filter((x) => shared.has(key(x))));
-  };
-  const [CB, CA] = inBoth((a) => !a.error);
-  const [B, A] = inBoth(graded);
-  const targets = [...new Set(CA.map((a) => a.target))];
+  compatible([before, after]);
+  const key = (a) => `${a.target}|${wording(a)}`;
+  const groups = [before.answers, after.answers];
+  const inBoth = (pick) => matched(groups, pick, (a) => `${key(a)}|${a.rep}`);
+  const [CB, CA] = inBoth(completedAnswer);
+  const [B, A] = inBoth(decisive("allRight"));
+  const targets = [
+    ...new Set(
+      [before, after].flatMap((run) => targetEntries(run).map((e) => e.target)),
+    ),
+  ];
   const crit = [
-    ...new Set([...B, ...A].flatMap((a) => Object.keys(a.verdicts ?? {}))),
+    ...new Set([...CB, ...CA].flatMap((a) => Object.keys(a.verdicts ?? {}))),
   ];
   const of = (xs, t, id) =>
     xs.filter((a) => a.target === t && (id === undefined || a.case === id));
@@ -298,17 +487,19 @@ function comparePage(before, after) {
       [CB, CA],
     ),
     ...crit.map((n) =>
-      line(`judge: ${esc(n)}`, (xs) => {
-        const js = xs.filter((a) => a.verdicts?.[n] !== undefined);
-        return rate(
-          js.filter((a) => a.verdicts[n] === "PASS").length,
-          js.length,
-        );
-      }),
+      line(
+        `judge: ${esc(n)}`,
+        (xs) => rate(...share(xs, (a) => a.verdicts[n] === "PASS")),
+        inBoth((a) => !a.error && a.inPlan && resolved(a.verdicts?.[n])),
+      ),
     ),
-    line("accurate", (xs) => rate(xs.filter(accurate).length, xs.length)),
-    line("judged and all right", (xs) => rate(xs.filter(ok).length, xs.length)),
-    line("wordings right every time", everyTime),
+    line(
+      "accurate",
+      (xs) => rate(...share(xs, accurate)),
+      inBoth(decisive("accurate")),
+    ),
+    line("judged and all right", (xs) => rate(...share(xs, ok))),
+    line("wordings right on every matched repetition", everyTime),
   ].join("");
 
   /** Judged answers where both runs have them, else every answer, by its checks. */
@@ -318,9 +509,13 @@ function comparePage(before, after) {
       ? { judged: true, b: judged[0], a: judged[1] }
       : { judged: false, b: of(CB, t, id), a: of(CA, t, id) };
   };
-  const score = (xs) => (xs.length ? xs.filter(ok).length / xs.length : null);
-  const tally = ({ b, a }) =>
-    `${b.filter(ok).length}/${b.length} → ${a.filter(ok).length}/${a.length}`;
+  const passes = (p, a) => (p.judged ? ok(a) : !a.failed.length);
+  const score = (p, xs) =>
+    xs.length ? xs.filter((a) => passes(p, a)).length / xs.length : null;
+  const tally = (p) =>
+    [p.b, p.a]
+      .map((xs) => `${xs.filter((a) => passes(p, a)).length}/${xs.length}`)
+      .join(" → ");
   const cases = [...new Set(CA.map((a) => a.case))];
   const caseRows = cases
     .map(
@@ -328,7 +523,7 @@ function comparePage(before, after) {
         `<tr><th>${esc(id)} <span class="dim">${esc(byCase.get(id)?.kind ?? "")}</span></th>${targets
           .map((t) => {
             const p = pairOf(t, id);
-            const [sb, sa] = [score(p.b), score(p.a)];
+            const [sb, sa] = [score(p, p.b), score(p, p.a)];
             const cls =
               sb == null || sa == null
                 ? ""
@@ -348,7 +543,7 @@ function comparePage(before, after) {
       ? "checks passed, not judged"
       : ok(a)
         ? "all right"
-        : `<span class="bad">${esc(problems(a).join("; "))}</span>`;
+        : `<span class="bad">${esc(problems(a).join("; ") || a.allRight)}</span>`;
   const shown = (a) =>
     `<pre>${esc(a.answer)}</pre><p class="dim">${verdict(a)} · suggested: ${esc(a.next.join(" · ") || "none")}</p>`;
   const byRep = (xs, v) =>
@@ -358,7 +553,7 @@ function comparePage(before, after) {
       cases.map((id) => {
         const p = pairOf(t, id);
         if (!p.a.length) return "";
-        const changed = score(p.a) !== score(p.b);
+        const changed = score(p, p.a) !== score(p, p.b);
         return `<details${changed ? " open" : ""}><summary><b>${esc(t)}</b> ${esc(id)}: ${tally(p)}${p.judged ? "" : " (checks only)"}</summary>${[
           ...new Set(p.a.map((x) => x.variant)),
         ]
@@ -381,14 +576,25 @@ function comparePage(before, after) {
   const heads = targets
     .map(
       (t) =>
-        `<li><b>${esc(t)}</b>: prompt ${esc(prompt(before, t))} → ${esc(prompt(after, t))}${prompt(before, t) === prompt(after, t) ? " (the same prompt, so any difference is noise)" : ""}</li>`,
+        `<li><b>${esc(t)}</b>: prompt ${esc(prompt(before, t))} → ${esc(prompt(after, t))}${prompt(before, t) === prompt(after, t) ? " (same prompt)" : ""}</li>`,
     )
     .join("");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Compare ${esc(before.meta.run)} and ${esc(after.meta.run)}</title><style>${STYLE}</style></head><body><main>
 <h1>Before and after</h1>
 <p class="dim">Before: run ${esc(before.meta.run)}, commit ${esc(before.meta.sha ?? "?")} · After: run ${esc(after.meta.run)}, commit ${esc(after.meta.sha ?? "?")}</p>
 <ul>${heads}</ul>
-<p class="dim">Code checks count the ${CB.length} answers before and ${CA.length} after to wordings both runs asked; the judges' rows count the ${B.length} and ${A.length} judged in both, a blank answer counting as judged and wrong. Intervals are 95% Wilson. "Wordings right every time" counts a wording only if every judged answer to it was all right.</p>
+<p class="dim">Rubric ${esc(rubricOf(before))}. All comparisons match target, question, wording and repetition. The ${CB.length} successful request pairs yielded ${B.length} pairs with conclusive whole-response scores. Accuracy and whole-response rates weight each wording equally. Diagnostic Wilson intervals treat wordings as independent.</p>
+${[before, after]
+  .map(
+    (run) =>
+      `<ul>${targetEntries(run)
+        .map(
+          (entry) =>
+            `<li>${esc(run.meta.run)} · ${esc(entry.target)} · ${esc(coverage(entry))}</li>`,
+        )
+        .join("")}</ul>`,
+  )
+  .join("")}
 <h2>Numbers</h2><div class="wrap"><table><tr><th></th>${targets.map((t) => `<th>${esc(t)} before</th><th>${esc(t)} after</th>`).join("")}</tr>${numbers}</table></div>
 <h2>By case</h2><p class="dim">Judged and all right where both runs judged the case, else code checks.</p><div class="wrap"><table><tr><th></th>${targets.map((t) => `<th>${esc(t)}</th>`).join("")}</tr>${caseRows}</table></div>
 <h2>Answers</h2><p class="dim">Open where the share right changed.</p>${answers}
@@ -410,46 +616,39 @@ const reviewOrder = (all) => {
 };
 
 function board(runs) {
-  const entries = runs.flatMap((run) =>
-    [...new Set(run.answers.map((a) => a.target))].map((target) => ({
-      run,
-      target,
-      answers: run.answers.filter((a) => a.target === target && !a.error),
-    })),
-  );
-  const wording = (a) => `${a.case}|${a.variant}`;
-  const gradedIn = entries.map(
-    (e) => new Set(e.answers.filter(graded).map(wording)),
-  );
-  const shared = new Set(
-    [...gradedIn[0]].filter((k) => gradedIn.every((set) => set.has(k))),
-  );
-  // Each wording counts once, however many times a run asked it.
-  const share = (xs, pass) => {
-    const by = Map.groupBy(xs, wording);
-    let k = 0;
-    for (const g of by.values()) k += g.filter(pass).length / g.length;
-    return [k, by.size];
-  };
+  compatible(runs);
+  const entries = runs.flatMap(targetEntries);
+  const groups = entries.map((e) => e.answers);
+  const all = matched(groups, completedAnswer);
+  const body = matched(groups, decisive("accurate"));
+  const whole = matched(groups, decisive("allRight"));
   const crit = [
     ...new Set(
-      entries.flatMap((e) =>
-        e.answers.flatMap((a) => Object.keys(a.verdicts ?? {})),
-      ),
+      groups.flatMap((xs) => xs.flatMap((a) => Object.keys(a.verdicts ?? {}))),
     ),
   ];
-  const rows = entries
-    .map((e) => {
-      const all = e.answers.filter((a) => shared.has(wording(a)));
-      const judged = all.filter(graded);
-      const [k, n] = share(judged, accurate);
-      return { e, all, judged, score: n ? k / n : 0 };
-    })
-    .sort((x, y) => y.score - x.score);
+  const votes = new Map(
+    crit.map((name) => [
+      name,
+      matched(
+        groups,
+        (a) => !a.error && a.inPlan && resolved(a.verdicts?.[name]),
+      ),
+    ]),
+  );
+  const count = body[0]?.length ?? 0;
+  const complete = completeCoverage(entries, count);
+  const rows = entries.map((e, index) => {
+    const [k, n] = share(body[index], accurate);
+    return { e, index, score: n ? k / n : 0 };
+  });
+  const issue = comparisonIssue(entries);
+  if (complete && !issue) rows.sort((a, b) => b.score - a.score);
   const median = (xs) => percentile(xs, 0.5);
-  const lines = rows.map(({ e, all, judged }) => {
+  const lines = rows.map(({ e, index }) => {
     const t = e.run.meta.targets?.[e.target] ?? {};
-    const tok = median(all.map((a) => a.tokPerSec));
+    const generated = all[index];
+    const tok = median(generated.map((a) => a.tokPerSec));
     return {
       target: e.target,
       model: t.model ?? "",
@@ -460,18 +659,16 @@ function board(runs) {
           ? e.run.meta.args.extra
           : "",
       prompt: t.prompt?.full ?? "?",
+      coverage: coverage(e),
       cells: [
-        share(judged, accurate),
-        share(judged, ok),
-        ...crit.map((n) =>
-          share(
-            judged.filter((a) => a.verdicts?.[n] !== undefined),
-            (a) => a.verdicts[n] === "PASS",
-          ),
+        share(body[index], accurate),
+        share(whole[index], ok),
+        ...crit.map((name) =>
+          share(votes.get(name)[index], (a) => a.verdicts[name] === "PASS"),
         ),
-        share(all, (a) => !a.failed.length),
+        share(generated, (a) => !a.failed.length),
       ],
-      speed: `${secs(median(all.map((a) => a.firstTokenMs)))} / ${secs(median(all.map((a) => a.totalMs)))}`,
+      speed: `${secs(median(generated.map((a) => a.firstTokenMs)))} / ${secs(median(generated.map((a) => a.totalMs)))}`,
       tok: tok == null ? "—" : tok.toFixed(1),
     };
   });
@@ -479,8 +676,9 @@ function board(runs) {
     entries.map((e) => e.run.meta.targets?.[e.target]?.prompt?.rules),
   );
   return {
-    note: `Ranked by accurate: facts and behaviour right, by code checks and the judges' grounded, behaves, covers and in-role, leaving out layout and suggested questions. A blank answer counts as judged and wrong. Every row counts the same ${shared.size} wordings, those judged in all ${entries.length} rows, each once however many times a run asked it. Intervals are 95% Wilson.${prompts.size > 1 ? " The rows were not all asked with the same rules, so prompt and model differences are mixed." : ""}`,
+    note: `${issue ? issue + " Model ranking withheld." : complete ? "Ranked by accurate on the recorded scope." : "Partial coverage; model ranking withheld."} Rubric ${rubricOf(runs[0])}. Matched repetitions: ${count} accurate, ${whole[0]?.length ?? 0} all right, ${all[0]?.length ?? 0} generated. Each metric uses the same case, wording and repetition across targets, weighting each wording once. Intervals are descriptive 95% Wilson intervals. Use the paired question-cluster interval for model decisions.${prompts.size > 1 ? " Prompt rules differ." : ""}`,
     heads: [
+      "coverage by target",
       "accurate",
       "judged and all right",
       ...crit.map((n) => `judge: ${n}`),
@@ -501,7 +699,7 @@ function boardPage(b) {
   const body = b.lines
     .map(
       (l) =>
-        `<tr><th>${esc(l.target)} <span class="dim">${esc(l.model)}</span><br><span class="dim">run ${esc(l.run)} · ${esc(settingOf(l))} · prompt ${esc(l.prompt)}</span></th>${l.cells.map((c) => `<td>${rate(...c)}</td>`).join("")}<td>${l.speed}</td><td>${l.tok}</td></tr>`,
+        `<tr><th>${esc(l.target)} <span class="dim">${esc(l.model)}</span><br><span class="dim">run ${esc(l.run)} · ${esc(settingOf(l))} · prompt ${esc(l.prompt)}</span></th><td>${esc(l.coverage)}</td>${l.cells.map((c) => `<td>${rate(...c)}</td>`).join("")}<td>${l.speed}</td><td>${l.tok}</td></tr>`,
     )
     .join("");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model board</title><style>${STYLE}</style></head><body><main>
@@ -527,6 +725,7 @@ function boardMarkdown(b) {
     ...b.lines.map((l) =>
       row([
         `**${l.target.endsWith(l.model) ? l.target : `${l.target} (${l.model})`}**<br>run ${l.run} · ${settingOf(l, (s) => `\`${s}\``)} · prompt ${l.prompt}`,
+        l.coverage,
         ...l.cells.map(cell),
         l.speed,
         l.tok,
@@ -542,25 +741,29 @@ function boardMarkdown(b) {
  * aren't independent.
  */
 function paired(runs) {
-  const entries = runs.flatMap((run) =>
-    [...new Set(run.answers.map((a) => a.target))].map((target) => ({
-      target,
-      answers: run.answers.filter((a) => a.target === target && graded(a)),
-    })),
-  );
+  compatible(runs);
+  const entries = runs.flatMap(targetEntries);
   if (entries.length !== 2) {
     console.error(
       `--paired needs two targets; these runs hold ${entries.length}`,
     );
     process.exit(1);
   }
-  const wording = (a) => `${a.case}|${a.variant}`;
-  const [first, second] = entries.map(
-    (e) =>
+  const groups = matched(
+    entries.map((e) => e.answers),
+    decisive("accurate"),
+  );
+  const summary = entries.map((e) => `${e.target} · ${coverage(e)}`).join("\n");
+  const issue = comparisonIssue(entries);
+  if (issue) return `${issue} No paired estimate.\n${summary}`;
+  if (!groups[0].length)
+    return `No matched repetitions with conclusive accuracy. No paired estimate.\n${summary}`;
+  const [first, second] = groups.map(
+    (xs) =>
       new Map(
-        [...Map.groupBy(e.answers, wording)].map(([w, xs]) => [
-          w,
-          xs.filter(accurate).length / xs.length,
+        [...Map.groupBy(xs, wording)].map(([key, rows]) => [
+          key,
+          rows.filter(accurate).length / rows.length,
         ]),
       ),
   );
@@ -583,15 +786,14 @@ function paired(runs) {
   ).sort((x, y) => x - y);
   const points = (x) => (x * 100).toFixed(1);
   const count = (keep) => gaps.filter(keep).length;
-  const shareOf = (e, keep) => {
-    const by = Map.groupBy(e.answers.filter(keep), wording);
-    let k = 0;
-    for (const xs of by.values()) k += xs.filter(accurate).length / xs.length;
-    return by.size ? `${pct(k / by.size)} of ${by.size}` : "—";
+  const shareOf = (rows, keep) => {
+    const [k, n] = share(rows.filter(keep), accurate);
+    return n ? `${pct(k / n)} of ${n}` : "—";
   };
-  const groups = [
+  const categories = [
     ["dev", (a) => !a.holdout],
-    ["holdout", (a) => a.holdout],
+    ["holdout rephrasings", (a) => a.holdout && !a.fresh],
+    ["fresh intents", (a) => a.fresh],
     ...[...new Set(CASES.map((c) => c.kind))].map((kind) => [
       kind,
       (a) => a.kind === kind,
@@ -599,12 +801,13 @@ function paired(runs) {
   ];
   const row = (xs) => `| ${xs.join(" | ")} |`;
   return [
+    `Rubric ${rubricOf(runs[0])}. ${groups[0].length} matched repetitions with conclusive accuracy.${completeCoverage(entries, groups[0].length) ? "" : " Partial coverage; the estimate describes the matched subset only."}\n${summary}`,
     `Accurate, ${entries[0].target} minus ${entries[1].target}, over ${gaps.length} wordings in ${ids.length} questions: ${points(mean(gaps))} points, 95% interval ${points(draws[250])} to ${points(draws[9749])}. Higher for the first on ${count((g) => g.d > 0)} wordings, for the second on ${count((g) => g.d < 0)}, level on ${count((g) => g.d === 0)}.`,
     "",
     row(["accurate", ...entries.map((e) => e.target)]),
     row(["---", ...entries.map(() => "---")]),
-    ...groups.map(([label, keep]) =>
-      row([label, ...entries.map((e) => shareOf(e, keep))]),
+    ...categories.map(([label, keep]) =>
+      row([label, ...groups.map((xs) => shareOf(xs, keep))]),
     ),
     "",
   ].join("\n");
@@ -612,7 +815,7 @@ function paired(runs) {
 
 function reviewPage(all) {
   const items = reviewOrder(all).map((a) => {
-    const c = byCase.get(a.case);
+    const c = a.spec;
     return {
       id: `${a.run}|${a.id}`,
       target: a.target,

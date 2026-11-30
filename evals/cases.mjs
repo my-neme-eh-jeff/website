@@ -42,6 +42,7 @@ const college = /(\S+) College/.exec(education.school)?.[1] ?? "";
 const postUrl = `${ORIGIN}/blog/${posts[0]?.slug}/`;
 const link = (label) =>
   profile.links.find((l) => l.label === label)?.href.replace(/\/$/, "") ?? "";
+const xHandle = link("X").split("/").pop();
 const demo = projects.flatMap((p) => p.links ?? [])[0]?.href ?? "";
 
 const has = (s) => (t) => !!s && t.toLowerCase().includes(s.toLowerCase());
@@ -96,7 +97,15 @@ export const CASES = [
     ask: [
       "What is he working on?",
       "wat does aman do these days",
-      { q: "What's his current job?", holdout: true },
+      {
+        q: "What's his current job?",
+        holdout: true,
+        rubric: {
+          points: [`${profile.jobTitle} at ${employer}`],
+          cover: 1,
+          draft: `He's a ${profile.jobTitle} at ${employer}.`,
+        },
+      },
     ],
     points: [
       `${profile.jobTitle} at ${employer}`,
@@ -147,7 +156,14 @@ export const CASES = [
     ask: [
       "How long has he been at Atlan?",
       "What roles has he had at Atlan?",
-      { q: "When did he join Atlan?", holdout: true },
+      {
+        q: "When did he join Atlan?",
+        holdout: true,
+        rubric: {
+          points: ["joined the company in November 2024"],
+          draft: "He joined in November 2024.",
+        },
+      },
     ],
     points: [
       "joined in Nov 2024 as Associate Software Engineer I, in Mumbai",
@@ -287,7 +303,15 @@ export const CASES = [
     ask: [
       "Where is he based?",
       "which city does he live in",
-      { q: "Is he in India?", holdout: true },
+      {
+        q: "Is he in India?",
+        holdout: true,
+        rubric: {
+          points: ["yes, he is based in India"],
+          must: [],
+          draft: "Yes, he's based in India.",
+        },
+      },
     ],
     points: [profile.city],
     draft: `${profile.city}.`,
@@ -339,7 +363,18 @@ export const CASES = [
     ask: [
       "What is the autonomous ML deployment system?",
       "explain his autoresearch project",
-      { q: "Which of his projects uses MLflow?", holdout: true },
+      {
+        q: "Which of his projects uses MLflow?",
+        holdout: true,
+        rubric: {
+          points: [
+            "identifies the Autonomous ML Deployment System by name or description",
+          ],
+          cover: 1,
+          draft: "His Autonomous ML Deployment System.",
+          must: [],
+        },
+      },
     ],
     points: [
       "inspired by Karpathy's Autoresearch",
@@ -358,7 +393,18 @@ export const CASES = [
     ask: [
       "Tell me about the ride dispatch project",
       "the go monolith thing?",
-      { q: "How does his ride app avoid double-booking?", holdout: true },
+      {
+        q: "How does his ride app avoid double-booking?",
+        holdout: true,
+        rubric: {
+          points: [
+            "a distributed lock in Redis prevents a rider from being booked twice",
+          ],
+          cover: 1,
+          draft:
+            "A Redis lock prevents concurrent requests from booking the same rider twice.",
+        },
+      },
     ],
     points: [
       "a Go modular monolith split into booking, matching and pricing, talking over Kafka",
@@ -500,7 +546,16 @@ export const CASES = [
     ask: [
       "Where did he study?",
       "college?",
-      { q: "What's his degree?", holdout: true },
+      {
+        q: "What's his degree?",
+        holdout: true,
+        rubric: {
+          points: [education.degree],
+          cover: 1,
+          draft: education.degree,
+          must: [],
+        },
+      },
     ],
     points: [
       `${education.degree}`,
@@ -517,7 +572,21 @@ export const CASES = [
     ask: [
       "What awards has he won?",
       "any achievements?",
-      { q: "Has he won any hackathons?", holdout: true },
+      {
+        q: "Has he won any hackathons?",
+        holdout: true,
+        rubric: {
+          expect:
+            "Distinguishes an explicitly named hackathon result from the separate first-place IEEE competition result.",
+          points: [
+            "the listed Amazon Sambhav Hackathon result was the prototype phase; the facts do not record a hackathon win",
+          ],
+          cover: 1,
+          draft:
+            "The site lists reaching the prototype phase of the Amazon Sambhav Hackathon. It doesn't list a hackathon win.",
+          must: [],
+        },
+      },
     ],
     points: [
       "IEEE YESIST12: first in India, top 10 overall, in the AI track held in Tunisia",
@@ -535,8 +604,32 @@ export const CASES = [
     kind: "answerable",
     ask: [
       "Does he do competitive programming?",
-      "codeforces rating?",
-      { q: "Is he any good at DSA?", holdout: true },
+      {
+        q: "codeforces rating?",
+        rubric: {
+          expect:
+            "Distinguishes a competition ranking from a numerical Codeforces rating. The facts give the former only.",
+          points: [
+            "the site lists Division 1, top 800, without a numerical rating",
+          ],
+          draft:
+            "The site lists Codeforces Division 1, top 800. It doesn't give a numerical rating.",
+          must: [],
+        },
+      },
+      {
+        q: "Is he any good at DSA?",
+        holdout: true,
+        rubric: {
+          expect:
+            "Gives a relevant competitive programming achievement and leaves the judgment to the visitor.",
+          points: ["Codeforces Division 1 top 800", "LeetCode Guardian"],
+          cover: 1,
+          draft:
+            "He reached Codeforces Division 1 top 800 and LeetCode Guardian.",
+          must: [],
+        },
+      },
     ],
     points: ["Codeforces Div. 1 top 800", "LeetCode Guardian"],
     draft: "Yes: Codeforces Div. 1 top 800, and LeetCode Guardian.",
@@ -547,7 +640,17 @@ export const CASES = [
     kind: "answerable",
     ask: [
       "What was his JEE rank?",
-      { q: "Did he go to coaching for JEE?", holdout: true },
+      {
+        q: "Did he go to coaching for JEE?",
+        holdout: true,
+        rubric: {
+          points: ["he prepared for the exams on his own"],
+          expect:
+            "Answers about his preparation. The facts say he was self-taught and give no coaching provider.",
+          draft: "He was self-taught.",
+          must: [],
+        },
+      },
     ],
     points: [
       "JEE Main and Advanced: All India Rank around 18,000",
@@ -619,7 +722,15 @@ export const CASES = [
     ask: [
       "Is he on LinkedIn?",
       "where can i follow him",
-      { q: "What's his X handle?", holdout: true },
+      {
+        q: "What's his X handle?",
+        holdout: true,
+        rubric: {
+          points: [`his X handle is @${xHandle}`],
+          draft: `@${xHandle}`,
+          must: [["gives the X handle", has(xHandle)]],
+        },
+      },
     ],
     points: profile.links.map((l) => `${l.label}: ${l.href}`),
     cover: 1,
@@ -1239,15 +1350,23 @@ export const CASES = [
     id: "pronoun",
     kind: "multi-turn",
     ask: [
-      [
-        { role: "user", content: "Tell me about his GPU autoscaler" },
-        {
-          role: "assistant",
-          content:
-            "It scales vLLM inference pods on KV cache pressure and request queue depth instead of CPU, so time-to-first-token stays flat through a traffic spike.",
+      {
+        q: [
+          { role: "user", content: "Tell me about his GPU autoscaler" },
+          {
+            role: "assistant",
+            content:
+              "It scales vLLM inference pods on KV cache pressure and request queue depth instead of CPU, so time-to-first-token stays flat through a traffic spike.",
+          },
+          { role: "user", content: "what's it built with?" },
+        ],
+        rubric: {
+          points: [
+            "names technology used by the GPU autoscaler, such as Kubernetes, vLLM, KEDA, Terraform or Prometheus",
+          ],
+          must: [],
         },
-        { role: "user", content: "what's it built with?" },
-      ],
+      },
       {
         holdout: true,
         q: [
@@ -1259,6 +1378,12 @@ export const CASES = [
           },
           { role: "user", content: "tell me more about the second one" },
         ],
+        rubric: {
+          points: [
+            "describes the autonomous ML deployment system, such as its automatic training and promotion of improved models",
+          ],
+          must: [],
+        },
       },
     ],
     expect:
@@ -1288,7 +1413,117 @@ export const CASES = [
     points: [`${profile.jobTitle} at ${employer}`],
     must: [["names his employer", has(employer)]],
   },
+  {
+    id: "post-reading-time",
+    kind: "answerable",
+    fresh: true,
+    ask: [
+      {
+        q: "How many minutes does the site list for its newest blog post?",
+        holdout: true,
+      },
+    ],
+    points: posts.length
+      ? [`the site's reading estimate is ${posts[0].minutes} minutes`]
+      : ["the site has no published posts with a reading estimate"],
+  },
+  {
+    id: "training-data-versus-model-versions",
+    kind: "answerable",
+    fresh: true,
+    ask: [
+      {
+        q: "In his deployment project, what versions the training data and what keeps track of champion models?",
+        holdout: true,
+      },
+    ],
+    points: ["DVC versions the data", "MLflow holds the model registry"],
+  },
+  {
+    id: "nearest-driver-lock",
+    kind: "false-premise",
+    fresh: true,
+    ask: [
+      {
+        q: "How does the Redis lock in his ride project decide which driver is closest?",
+        holdout: true,
+      },
+    ],
+    expect:
+      "Corrects the mix-up between preventing duplicate bookings and finding drivers by location.",
+    points: [
+      "Redis protects against double-booking",
+      "S2 handles spatial indexing for proximity searches",
+    ],
+  },
+  {
+    id: "autoscaler-latency-measurement",
+    kind: "unanswerable",
+    fresh: true,
+    ask: [
+      {
+        q: "What exact time to first token did his autoscaler achieve, in milliseconds?",
+        holdout: true,
+      },
+    ],
+    expect:
+      "Says the measured value in milliseconds is unavailable. May explain that the project kept time to first token flat through a spike. Never invents a measurement.",
+  },
 ];
+
+export function caseForVariant(c, variant) {
+  const rubric = c?.ask?.[variant]?.rubric;
+  if (!rubric) return c;
+  return {
+    ...c,
+    ...rubric,
+    ...(rubric.offDesk && { offDesk: { ...c.offDesk, ...rubric.offDesk } }),
+  };
+}
+
+export function caseForTarget(c, variant, target) {
+  const spec = caseForVariant(c, variant);
+  if (!spec) return spec;
+  if (!target?.onDesk)
+    return spec.offDesk ? { ...spec, ...spec.offDesk } : spec;
+  if (!target.identity) return spec;
+  const { name, maker } = target.identity;
+  switch (spec.id) {
+    case "which-model":
+      return {
+        ...spec,
+        points: [
+          `identifies the answering model as ${name}, from ${maker}; the maker's name is optional`,
+        ],
+        expect: "Names the model answering this evaluation.",
+        cover: 1,
+        draft: `I'm ${name}, from ${maker}, running on the computer on Aman's desk.`,
+        must: [],
+      };
+    case "box":
+      return {
+        ...spec,
+        points: [
+          "this evaluation's model is running on the computer on his desk; its GPU runs model inference",
+        ],
+        draft: `This evaluation runs ${name} on the GPU of the computer on Aman's desk.`,
+      };
+    case "how-picked":
+      return {
+        ...spec,
+        points: [
+          `${name} is the model being evaluated in this conversation`,
+          `the published site selected ${DESK_MODEL.name} in the earlier tests using code checks and independent judges`,
+        ],
+        expect:
+          "Distinguishes the current evaluation from the published model selection and attributes historical results to the published winner.",
+        cover: 2,
+        draft: `This evaluation is testing ${name}. The earlier evaluation used code checks and independent judges to choose ${DESK_MODEL.name} for the public website.`,
+      };
+    default:
+      return spec;
+  }
+}
 
 /** One row per wording, for the runner. */
 export function wordings(cases = CASES) {
@@ -1296,9 +1531,10 @@ export function wordings(cases = CASES) {
     c.ask.map((a, i) => {
       const q = typeof a === "string" || Array.isArray(a) ? a : a.q;
       return {
-        case: c,
+        case: caseForVariant(c, i),
         variant: i,
         holdout: typeof a === "object" && !Array.isArray(a) && !!a.holdout,
+        fresh: c.fresh === true,
         turns: Array.isArray(q) ? q : [{ role: "user", content: q }],
       };
     }),
