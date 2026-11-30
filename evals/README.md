@@ -10,6 +10,8 @@ asks them, and grade the answers, so that prompt and model changes are chosen
 on numbers rather than on a few answers read by eye. Every run, and what each
 round showed, is in [`results/`](results/).
 
+**Latest result, November 29.** Gemma remains the desk model. Two challengers completed the free screen and three could not load. November used zero Poe judge calls. October's archived runs used $9.70 in Poe judging. [November scores and spending](results/README.md#november-29-desk-model-screen)
+
 ## Selecting a desk model
 
 1. Screen serving feasibility with the production request, the real relay, an incumbent control on the same boot, and cold and warm first-visible-text measurements. Keep load failures, visible reasoning, backend length stops, visible truncation and request errors separate. A missing button warrants inspection of the parser.

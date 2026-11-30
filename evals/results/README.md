@@ -6,6 +6,20 @@ the site's chat. The questions were written for the evals; none came from
 visitors. How the evals work, and why they're built that way, is in
 [`../README.md`](../README.md).
 
+## November 29 desk model screen
+
+**Gemma 4 26B-A4B stays on the desk.** Five challengers entered the screen on Ollama 0.34.4. Two completed all 129 development wordings. Each ran against a fresh Gemma control on the same boot, for 516 local answers in total.
+
+| Challenger                             | Passed every code check | Matched Gemma | What affected the decision                                                                                                                  |
+| -------------------------------------- | ----------------------: | ------------: | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Qwen3.5-4B Q4                          |                  84/129 |       126/129 | Missed the three-follow-up format 35 times and supplied two unknown URLs.                                                                   |
+| TwIL-8B Q4                             |                  81/129 |       125/129 | Missed the format 38 times. Four backend length stops exceeded the 3% limit, even though all four had produced visible answers and buttons. |
+| LFM3-1.7B, Bonsai 2 2B, Inkling 2 Mini |                Unscored |             — | The installed runtime could not load these artifacts.                                                                                       |
+
+**Poe judging cost $0.00 for November.** The $10 ceiling applied to finalists. With no finalist, the campaign ended after local checks, before any paid call. Factual accuracy remains unmeasured for November's challengers. October's 40 archived runs recorded 18,425 Poe judge calls costing $9.70, including 4,842 calls ($2.21) for the [October 22 final](2026-10-22-desk-model-finalists.md). Those amounts cover eval judging only.
+
+For future screens, the [revised procedure](../README.md#selecting-a-desk-model) samples matched answer bodies for blind review before using presentation failures to eliminate a runnable candidate. It scores follow-ups separately and reports missing and inconclusive votes. The four new held-out intents bring future full runs to 207 wordings. November used the previous suite.
+
 ## Write-ups
 
 - [Prompt rules, 2026-10-19](2026-10-19-prompt-rules.md): what one explicit
