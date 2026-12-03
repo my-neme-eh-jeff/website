@@ -10,6 +10,39 @@ asks them, and grade the answers, so that prompt and model changes are chosen
 on numbers rather than on a few answers read by eye. Every run, and what each
 round showed, is in [`results/`](results/).
 
+**Latest result, November 29.** Gemma remains the desk model. Two challengers completed the free screen and three could not load. November used zero Poe judge calls. October's archived runs used $9.70 in Poe judging. [November scores and spending](results/README.md#november-29-desk-model-screen)
+
+## Selecting a desk model
+
+1. Screen serving feasibility with the production request, the real relay, an incumbent control on the same boot, and cold and warm first-visible-text measurements. Keep load failures, visible reasoning, backend length stops, visible truncation and request errors separate. A missing button warrants inspection of the parser.
+2. Before eliminating a runnable candidate on presentation, sample matched answer bodies from every runnable candidate and its control. Freeze the sample size and seed before inspecting output. Include agreements. Mark grounding, coverage and responsiveness against public source facts with target names hidden. Reveal the suggestions after the body ratings. A small sample identifies disagreement worth investigating. It does not resolve a close accuracy race.
+3. Collect all planned finalist answers before judging. Use one panel, the same fact revision, matched case/wording/repetition IDs, three repeats and question-clustered paired intervals. Report the full response alongside body quality. Check the actual site's model identity and visitor deadlines separately before deployment.
+
+For candidate comparisons, add the same mode to both arms: use an explicit `desk:<tag>` target with `--candidate-name` and `--candidate-maker` for its actual identity. The request and answer keys distinguish the model being tested from the model chosen for the published website. With neither option the runner uses the published prompt unchanged. Pair candidate-mode runs only with other candidate-mode runs. Verify the published identity separately before any switch.
+
+The suite has 129 development wordings, 74 held-out variants of existing cases and four held-out whole intents. Use `--set fresh` to select only those new intents. `--set holdout` preserves the 74 old variants, and `--set all` includes all 207. A wording may specify its own reference facts, behavior and checks. Freeze a new whole-intent set after using this one to tune a prompt.
+
+The four scripted multi-turn wordings give every model the same earlier conversation. Follow-ups on each model's own previous answer are deferred to a separate conversation study. Such a study needs to save the first response across restarts, and its comparisons must account for each model seeing different evidence on the second turn.
+
+### Offline human calibration
+
+`calibrate.mjs` samples one matched repetition and wording per selected question. For a single run with two desk targets:
+
+```sh
+node evals/calibrate.mjs --left RUN_DIR --right RUN_DIR \
+  --left-target TARGET_A --right-target TARGET_B --seed desk-review --count 24 \
+  --prompt-file frozen-prompt.txt --keys-file frozen-keys.json --out NEW_PACK_DIR
+```
+
+Supply the exact prompt bytes for an older run and export its keys from the revision that generated it. The JSON fields are `sha`, `prompt` (the 12-character full prompt hash) and `wordings`, with one record per case ID, variant and conversation, including its `expect`, `points` and `cover`. Separate run directories require `--left-session` and `--right-session` with matching recorded boot, service identity and runtime version. Give the rater `review.html` for the first pass. Export the body labels, import them into `followups.html`, then inspect the suggestions and flag defective keys. Keep `mapping.json` private until both stages finish. Compare the final label export to the panel recorded in that run. Fewer than five comparable human failures on a criterion is descriptive only. A historical sample calibrates its own panel.
+
+Freeze the seed, sample count and private mapping digest before rating. Compare the common grounding and coverage criteria directly. The human form also records responsiveness and the relevance of suggestions. Those questions differ from the panel's criteria and are available for qualitative review in the export.
+
+```sh
+node evals/calibrate.mjs --mapping NEW_PACK_DIR/mapping.json \
+  --compare-labels EXPORTED_LABELS.json --left RUN_DIR --right RUN_DIR
+```
+
 ## Why it's built this way
 
 It replaced a bench of 16 questions checked with regexes. That caught layout
@@ -47,11 +80,10 @@ comes from the sources at the end.
 - **Facts apart from layout.** There are two scores, accurate and all right
   (below), because layout failures are often the site's parser rather than the
   model, and the judges agree least on the suggested questions.
-- **Keep everything, re-grade for free.** Answers keep the model's raw output,
-  and every judge vote keeps its reason and cost. The code checks rerun on the
-  saved answers every time a report is built, so a fixed check re-grades old
-  runs. A run records its commit and its prompt's hashes, and won't mix
-  answers from two prompts (`run.mjs`).
+- **Keep the evidence.** Saved raw answers, parsed text, check results, judge
+  calls and verdicts make offline replays possible. Reports label unversioned
+  historical runs and use their recorded checks. New runs pin their rubric,
+  prompt, generation settings and judge panel.
 
 ## How a run works
 
@@ -138,13 +170,11 @@ holdout:
 loop, at most 120 words, plain text, known URLs only, 3 follow-ups and no stray
 "help", then the question's own `must`.
 
-**Judges** (`judges.mjs`) are called through Poe. Since 2026-10-30 the pool in
-`models.mjs` is claude-haiku-5.5, deepseek-v4.1-flash-1017, qwen3.8-flash,
-gpt-5.4-mini and gemini-3.8-flash, in that order: each maker's newest cheap
-model on Poe. Runs judged before then used claude-haiku-5.5, deepseek-v3.2,
-gpt-5-mini, gemini-3-flash and kimi-k2.6; how the two pools compare is in
-[`results/2026-10-30-judges.md`](results/2026-10-30-judges.md). A model is graded by the first two not made by
-its maker, and the next one breaks a split. Each answer gets two passes, and
+**Judges** (`judges.mjs`) are called through Poe. The default panel for comparisons of Google and
+Alibaba models uses Claude Haiku and DeepSeek Flash, with GPT breaking ties.
+The runner excludes every selected target's maker from the shared panel. It
+pins the panel when judging starts. Historical runs retain their own panels.
+The October calibration is in [the judge comparison](results/2026-10-30-judges.md). Each answer gets two passes, and
 the judges in each see different things:
 
 - **Fact check.** Sees the whole prompt, facts included, with the
@@ -161,23 +191,18 @@ the judges in each see different things:
     and doesn't praise him in its own voice.
 
 Judges run at temperature 0 and give a one-line reason with every verdict, and
-the Claude judges have Poe's web search turned off. Judging stops at the run's
-budget (`--budget-usd`, $1 by default) and when the Poe balance falls under
-`--floor-usd` ($5) or can't be read (`--floor-usd 0` skips the check). Only the first answer to each wording is judged unless
+the Claude judges have Poe's web search turned off. Before each paid request, the runner reserves its maximum cost from the published context limit, completion limit and current rates. The run's `judge-budget.sqlite` records reservations and conservative debits across restarts and pins `--budget-usd` ($1 by default) and `--floor-usd` ($5 by default). A missing price, unreadable required balance, uncertain charge or insufficient headroom stops judging. A provider-reported charge and a conservative budget debit can differ. An external campaign guard still governs shared spending across run directories. Only the first answer to each wording is judged unless
 `--judge-reps` says more. In October 2026 an answer cost about a quarter of a
 cent to judge, and the first 21 runs cost $6.15.
 
-**Two scores:**
+**Scores and coverage**
 
-- **Accurate:** facts and behaviour right. No judge FAIL on grounded,
-  behaves, covers or in-role, no failed `must`, no unknown URL, and not blank
-  or cut off. It leaves out layout and the suggested questions.
-- **Judged and all right:** nothing failed at all.
+- **Accurate** requires grounded, responsive, in-role content and adequate coverage when the wording specifies reference points. Required body checks and known URLs also count. A blank fails. A backend length stop can follow a complete visible answer and is tracked independently for new body scores.
+- **All right** additionally requires every production check and an affirmative suggestions verdict.
+- A known applicable failure decides a failure. A pass requires affirmative votes on every applicable criterion. Two agreeing judges are needed for a panel vote. Outstanding, missing or UNKNOWN grades remain visible alongside attempted and generated coverage. Request failures are reported as serving errors. The generation and judging plans are stored separately. An answer outside the judging plan cannot enter a semantic score through a failed code check.
+- The CLI’s case-check count covers only answers whose wording has a compulsory executable check. Use the paired report for uncertainty on differences. Comparisons match repetitions before averaging wordings and resampling whole questions.
 
-A blank answer is never sent to the judges but counts as graded and wrong.
-`report.html` and `compare.html` count answers. The board, which the
-write-ups quote, counts each wording once, averaging repeats, and compares
-only wordings graded in every row. Shares come with 95% Wilson intervals.
+An ordinary resume skips saved judgments. To repair missing or unparseable votes from a versioned run, use the authorized judge-only entry point with `--resume` and `--retry-incomplete`. An explicit judge abstention remains final. Retrying reuses recorded votes and preserves settled criteria. A rubric or panel change requires a separate run. Existing campaign budget guards still apply. Read-only reports and calibration work on legacy runs.
 
 ## Running it
 

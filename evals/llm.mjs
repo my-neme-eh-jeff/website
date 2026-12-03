@@ -3,38 +3,88 @@ import { EXTRA, PROVIDERS } from "./models.mjs";
 
 const prices = new Map();
 
-/**
- * USD per token from the provider's /models list, which Poe and OpenRouter
- * give as `pricing.prompt` and `pricing.completion`, and cached input as
- * `pricing.input_cache_read`. Null when it doesn't.
- */
+async function modelList(provider) {
+  const response = await fetch(`${PROVIDERS[provider].url}/models`, {
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error("Provider prices unavailable");
+  return (await response.json()).data;
+}
+
+const amount = (value) =>
+  typeof value === "number" || (typeof value === "string" && value.trim())
+    ? Number(value)
+    : NaN;
+
+export async function judgeRates(provider, model) {
+  const entry = (await modelList(provider)).find((m) => m.id === model);
+  const p = entry?.pricing;
+  if (
+    !p ||
+    !Number.isSafeInteger(entry.context_length) ||
+    entry.context_length <= 0
+  )
+    throw new Error("Missing model price or context length");
+  const input = amount(p.prompt),
+    output = amount(p.completion);
+  const cached = amount(p.input_cache_read ?? p.prompt);
+  const write = amount(p.input_cache_write ?? p.prompt);
+  const request = amount(p.request ?? 0);
+  const priced = new Set([
+    "prompt",
+    "completion",
+    "request",
+    "input_cache_read",
+    "input_cache_write",
+  ]);
+  if (
+    ![input, output, cached, write, request].every(
+      (x) => Number.isFinite(x) && x >= 0,
+    ) ||
+    input <= 0 ||
+    output <= 0 ||
+    Object.entries(p).some(
+      ([k, v]) => !priced.has(k) && v != null && amount(v) !== 0,
+    )
+  )
+    throw new Error("Unsupported judge pricing");
+  return {
+    context: entry.context_length,
+    in: input,
+    out: output,
+    cached,
+    write,
+    request,
+  };
+}
+
 async function priceOf(provider, model) {
-  if (!prices.has(provider)) {
+  if (!prices.has(provider))
     prices.set(
       provider,
-      fetch(`${PROVIDERS[provider].url}/models`)
-        .then((r) => (r.ok ? r.json() : { data: [] }))
+      modelList(provider)
         .then(
-          (j) =>
+          (entries) =>
             new Map(
-              (j.data ?? []).map((m) => [
-                m.id,
-                m.pricing?.prompt != null && m.pricing?.completion != null
-                  ? {
-                      in: Number(m.pricing.prompt),
-                      out: Number(m.pricing.completion),
-                      cached:
-                        m.pricing.input_cache_read != null
-                          ? Number(m.pricing.input_cache_read)
-                          : null,
-                    }
-                  : null,
-              ]),
+              entries
+                .filter(
+                  (m) =>
+                    m.pricing?.prompt != null && m.pricing?.completion != null,
+                )
+                .map((m) => [
+                  m.id,
+                  {
+                    in: Number(m.pricing.prompt),
+                    out: Number(m.pricing.completion),
+                    cached: Number(
+                      m.pricing.input_cache_read ?? m.pricing.prompt,
+                    ),
+                  },
+                ]),
             ),
         )
         .catch(() => new Map()),
     );
-  }
   return (await prices.get(provider)).get(model) ?? null;
 }
 
@@ -51,7 +101,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function chat(
   { provider, model, extra = {} },
   messages,
-  { maxTokens = 2_000, temperature = 0 } = {},
+  { maxTokens = 2_000, temperature = 0, retries = 4, quotedPrice } = {},
 ) {
   const p = PROVIDERS[provider];
   if (!p) throw new Error(`unknown provider ${provider}`);
@@ -60,6 +110,7 @@ export async function chat(
     const t0 = performance.now();
     const res = await fetch(`${p.url}/chat/completions`, {
       method: "POST",
+      ...(quotedPrice && { redirect: "error" }),
       headers: {
         "content-type": "application/json",
         ...(key ? { authorization: `Bearer ${key}` } : {}),
@@ -74,7 +125,7 @@ export async function chat(
       }),
       signal: AbortSignal.timeout(180_000),
     });
-    if ((res.status === 429 || res.status >= 500) && attempt < 4) {
+    if ((res.status === 429 || res.status >= 500) && attempt < retries) {
       const after = Number(res.headers.get("retry-after"));
       await sleep(
         after > 0 ? after * 1000 : 250 * 2 ** attempt + Math.random() * 250,
@@ -94,10 +145,11 @@ export async function chat(
       // (deepseek-v4.1-flash-1017, qwen3.8-flash, 2026-10-30).
       cached: body.usage?.prompt_tokens_details?.cached_tokens ?? 0,
     };
-    const price = await priceOf(provider, model);
+    const price = quotedPrice ?? (await priceOf(provider, model));
     return {
       text: body.choices?.[0]?.message?.content ?? "",
       usage,
+      reportedUsd: body.usage?.cost_usd ?? body.usage?.cost ?? null,
       usd:
         price && usage.in != null && usage.out != null
           ? (usage.in - usage.cached) * price.in +
@@ -122,7 +174,7 @@ export async function balanceUsd(provider) {
     headers: key ? { authorization: `Bearer ${key}` } : {},
   });
   if (!res.ok) throw new Error(`balance check answered HTTP ${res.status}`);
-  const usd = Number((await res.json())[b.usd]);
+  const usd = amount((await res.json())[b.usd]);
   if (!Number.isFinite(usd)) throw new Error(`balance has no ${b.usd}`);
   return usd;
 }

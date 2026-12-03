@@ -6,6 +6,22 @@ the site's chat. The questions were written for the evals; none came from
 visitors. How the evals work, and why they're built that way, is in
 [`../README.md`](../README.md).
 
+## November 29 desk model screen
+
+**Gemma 4 26B-A4B stays on the desk.** Five challengers entered the screen on Ollama 0.34.4. Two completed all 129 development wordings. Each ran against a fresh Gemma control on the same boot, for 516 local answers in total.
+
+| Challenger                             | Passed every code check | Matched Gemma | What affected the decision                                                                                                                  |
+| -------------------------------------- | ----------------------: | ------------: | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Qwen3.5-4B Q4                          |                  84/129 |       126/129 | Missed the three-follow-up format 35 times and supplied two unknown URLs.                                                                   |
+| TwIL-8B Q4                             |                  81/129 |       125/129 | Missed the format 38 times. Four backend length stops exceeded the 3% limit, even though all four had produced visible answers and buttons. |
+| LFM3-1.7B, Bonsai 2 2B, Inkling 2 Mini |                Unscored |             — | The installed runtime could not load these artifacts.                                                                                       |
+
+**Poe judging cost $0.00 for November.** The $10 ceiling applied to finalists. With no finalist, the campaign ended after local checks, before any paid call. The original screen left factual accuracy unmeasured. October's 40 archived runs recorded 18,425 Poe judge calls costing $9.70, including 4,842 calls ($2.21) for the [October 22 final](2026-10-22-desk-model-finalists.md). Those amounts cover eval judging only.
+
+A December 3 blind review used the ChatGPT subscription to grade all 516 saved answer bodies. Qwen3.5-4B passed 78/129 (42 failures, 9 unknown) against its Gemma control’s 112/129 (16 failures, 1 unknown). TwIL passed 69/129 (56 failures, 4 unknown) against its control’s 117/129 (10 failures, 2 unknown). The challenger-minus-control gaps on conclusive matched pairs were −21.7 percentage points for Qwen (120 pairs, question-clustered 95% interval −30.6 to −13.2) and −35.8 points for TwIL (123 pairs, −45.7 to −26.0). Grounding alone also favored both controls. Each body had one automated judge and each wording one generation per model. Additional metered API and Poe cost was $0.
+
+For future screens, the [revised procedure](../README.md#selecting-a-desk-model) samples matched answer bodies for blind review before using presentation failures to eliminate a runnable candidate. It scores follow-ups separately and reports missing and inconclusive votes. The four new held-out intents bring future full runs to 207 wordings. November used the previous suite.
+
 ## Write-ups
 
 - [Prompt rules, 2026-10-19](2026-10-19-prompt-rules.md): what one explicit

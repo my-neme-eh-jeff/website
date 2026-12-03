@@ -2,6 +2,7 @@
  * Models from other makers grading an answer, PASS or FAIL per criterion.
  * Two judges first; a third only when they split. Each call is kept, raw.
  */
+import { resolved } from "./scoring.mjs";
 import { chat } from "./llm.mjs";
 import { makerOf, nameOf } from "./models.mjs";
 
@@ -125,12 +126,15 @@ ${verdictLines(names)}`,
 }
 
 const LINE =
-  /^[\s>*_-]*(grounded|suggestions|behaves|covers|in-role)[*_]*\s*:\s*[*_]*\s*(PASS|FAIL|UNKNOWN)\b[*_]*\s*(?:[-–—:]\s*)?(.*)$/gim;
+  /^[ \t>*_-]*(grounded|suggestions|behaves|covers|in-role)[*_]*[ \t]*:[ \t]*[*_]*[ \t]*(PASS|FAIL|UNKNOWN)\b[*_]*[ \t]*(?:[-–—:][ \t]*)?(.*)$/gim;
 
 /** The last verdict line for each name; a name with none is UNKNOWN. */
 export function votes(text, names) {
   const out = Object.fromEntries(
-    names.map((n) => [n, { v: "UNKNOWN", why: "no verdict line" }]),
+    names.map((n) => [
+      n,
+      { v: "UNKNOWN", why: "no verdict line", missing: true },
+    ]),
   );
   for (const m of text.matchAll(LINE)) {
     const n = m[1].toLowerCase();
@@ -139,35 +143,64 @@ export function votes(text, names) {
   return out;
 }
 
-/** PASS or FAIL by majority of the votes that aren't UNKNOWN; a tie is UNKNOWN. */
+export function retryableVote(call, name) {
+  const vote = call.votes?.[name];
+  if (!vote)
+    return (
+      call.task === "grounding"
+        ? ["grounded", "suggestions"]
+        : ["behaves", "covers", "in-role"]
+    ).includes(name);
+  return Boolean(call.error || vote.missing);
+}
+
+/** A panel verdict requires two affirmative votes for the same outcome. */
 export function majority(list) {
   const pass = list.filter((v) => v === "PASS").length;
   const fail = list.filter((v) => v === "FAIL").length;
-  return pass > fail ? "PASS" : fail > pass ? "FAIL" : "UNKNOWN";
+  return pass >= 2 ? "PASS" : fail >= 2 ? "FAIL" : "UNKNOWN";
 }
 
 /**
  * Grades one answer `t` gave with `panel` (two judges, then a tiebreaker)
  * and calls `keep` with every judge call. Returns the verdict per criterion.
  */
-export async function judge(row, c, t, panel, keep) {
+export async function judge(
+  row,
+  c,
+  t,
+  panel,
+  keep,
+  { previous = {}, priorCalls = new Map(), send = chat } = {},
+) {
   const spec = !t.onDesk && c.offDesk ? { ...c, ...c.offDesk } : c;
-  const verdicts = {};
+  const verdicts = { ...previous };
   let usd = 0;
   for (const task of [grounding(t.prompt, row), behaviour(spec, row)]) {
+    const pending = task.names.filter((name) => !resolved(verdicts[name]));
+    if (!pending.length) continue;
     const ask = async (j) => {
+      const cached = priorCalls.get(`${task.kind}|${nameOf(j)}`);
+      if (cached && pending.every((name) => !retryableVote(cached, name)))
+        return cached;
       let res;
       try {
-        res = await chat(j, task.messages);
+        res = await send(j, task.messages);
       } catch (e) {
+        if (e.budgetStop) throw e;
         res = { text: "", error: String(e), usd: 0 };
+      }
+      const repaired = votes(res.text, task.names);
+      for (const name of task.names) {
+        if (cached?.votes?.[name] && !retryableVote(cached, name))
+          repaired[name] = cached.votes[name];
       }
       const call = {
         id: row.id,
         task: task.kind,
         judge: nameOf(j),
         maker: makerOf(j.model),
-        votes: votes(res.text, task.names),
+        votes: repaired,
         ...res,
         at: new Date().toISOString(),
       };
@@ -176,13 +209,13 @@ export async function judge(row, c, t, panel, keep) {
       return call;
     };
     const calls = await Promise.all(panel.slice(0, 2).map(ask));
-    const split = task.names.some(
+    const split = pending.some(
       (n) =>
         calls[0].votes[n].v !== calls[1].votes[n].v ||
         calls[0].votes[n].v === "UNKNOWN",
     );
     if (split) calls.push(await ask(panel[2]));
-    for (const n of task.names) {
+    for (const n of pending) {
       verdicts[n] = majority(calls.map((x) => x.votes[n].v));
     }
   }

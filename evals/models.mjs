@@ -41,8 +41,8 @@ export const EXTRA = {
 export const JUDGES = [
   { provider: "poe", model: "claude-haiku-5.5" },
   { provider: "poe", model: "deepseek-v4.1-flash-1017" },
-  { provider: "poe", model: "qwen3.8-flash" },
   { provider: "poe", model: "gpt-5.4-mini" },
+  { provider: "poe", model: "qwen3.8-flash" },
   { provider: "poe", model: "gemini-3.8-flash" },
 ];
 
@@ -72,9 +72,9 @@ export const makerOf = (model) =>
 export const nameOf = (m) => `${m.provider}:${m.model}`;
 
 /** Two judges and a tiebreaker, none made by `maker`. */
-export function panelFor(maker) {
-  const eligible = JUDGES.filter((j) => makerOf(j.model) !== maker);
+export function panelFor(...makers) {
+  const eligible = JUDGES.filter((j) => !makers.includes(makerOf(j.model)));
   if (eligible.length < 3)
-    throw new Error(`fewer than 3 judges not by ${maker}`);
+    throw new Error(`fewer than 3 eligible judges for ${makers.join(", ")}`);
   return eligible.slice(0, 3);
 }
