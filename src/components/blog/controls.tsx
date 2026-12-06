@@ -38,7 +38,7 @@ export const Range = component$<RangeProps>(
           value={value.value}
           aria-valuetext={text}
           onInput$={(_, el) => (value.value = el.valueAsNumber)}
-          class="accent-accent mt-1 block h-6 w-full cursor-pointer"
+          class="accent-accent mt-1 block h-6 w-full cursor-pointer pointer-coarse:h-11"
         />
       </div>
     );
@@ -61,7 +61,7 @@ export const Choice = component$<ChoiceProps>(({ legend, options, value }) => {
         {options.map((o) => (
           <label
             key={o.value}
-            class="pill text-muted hover:text-text has-[:checked]:border-accent has-[:checked]:text-text has-[:focus-visible]:outline-accent cursor-pointer text-sm has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2"
+            class="pill text-muted hover:text-text has-[:checked]:border-accent has-[:checked]:text-text has-[:focus-visible]:outline-accent cursor-pointer text-sm has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 pointer-coarse:min-h-11"
           >
             <input
               type="radio"
@@ -81,7 +81,7 @@ export const Choice = component$<ChoiceProps>(({ legend, options, value }) => {
 
 export const Toggle = component$<{ label: string; value: Signal<boolean> }>(
   ({ label, value }) => (
-    <label class="flex min-h-6 cursor-pointer items-center gap-2 text-sm">
+    <label class="flex min-h-6 cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-11">
       <input
         type="checkbox"
         checked={value.value}

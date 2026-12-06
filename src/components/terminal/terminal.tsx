@@ -348,7 +348,7 @@ function untilDone(fn: () => boolean, tries = 30) {
 function stickToBottom(lineCount: number) {
   let scrolled = false;
   untilDone(() => {
-    const body = document.querySelector<HTMLElement>("[data-shell] label");
+    const body = document.querySelector<HTMLElement>(".term-log");
     if (!body) return false;
     if (body.querySelectorAll("pre").length < lineCount) return false;
     body.scrollTop = body.scrollHeight;
@@ -360,7 +360,7 @@ function stickToBottom(lineCount: number) {
 }
 
 function shellColumns(): number {
-  const body = document.querySelector<HTMLElement>("[data-shell] label");
+  const body = document.querySelector<HTMLElement>(".term-log");
   if (body) {
     const prompt =
       document.getElementById("term-input")?.previousElementSibling;
@@ -380,7 +380,7 @@ let following = false;
 /** Once a frame: each read forces a layout, and tokens land faster than frames. */
 function followIfPinned() {
   if (following) return;
-  const body = document.querySelector<HTMLElement>("[data-shell] label");
+  const body = document.querySelector<HTMLElement>(".term-log");
   if (!body) return;
   if (body.scrollHeight - body.scrollTop - body.clientHeight > 32) return;
   following = true;
@@ -680,7 +680,7 @@ export const Terminal = component$(() => {
       const list = document.getElementById("theme-list");
       if (!list) return false;
       list.focus();
-      const body = document.querySelector<HTMLElement>("[data-shell] label");
+      const body = document.querySelector<HTMLElement>(".term-log");
       if (body) body.scrollTop = body.scrollHeight;
       return true;
     });
@@ -1028,8 +1028,6 @@ export const Terminal = component$(() => {
       e.preventDefault();
       return;
     }
-    // The log is a <label>, which never takes focus, so without this the
-    // output above the fold is out of a keyboard's reach.
     if (e.key === "PageUp" || e.key === "PageDown") {
       const log = el.closest("[data-shell]")?.querySelector(".term-log");
       if (!log) return;
@@ -1285,9 +1283,21 @@ export const Terminal = component$(() => {
         <div class="desk-slot">
           <Slot name="idle" />
         </div>
-        <label
-          class="term-log absolute inset-0 block cursor-text overflow-y-auto overscroll-contain px-4 pt-3 pb-3"
-          for="term-input"
+        <div
+          role="region"
+          aria-label="Terminal output"
+          tabIndex={0}
+          class="term-log absolute inset-0 overflow-y-auto px-4 pt-3 pb-3 pointer-fine:cursor-text pointer-fine:overscroll-contain"
+          onClick$={sync$((e: PointerEvent) => {
+            if (
+              e.pointerType === "mouse" &&
+              !(e.target as Element).closest(
+                "a, button, [tabindex='0']:not(.term-log)",
+              ) &&
+              !window.getSelection()?.toString()
+            )
+              document.getElementById("term-input")?.focus();
+          })}
         >
           <div class="flex min-h-full flex-col justify-end gap-1 font-mono text-[0.8125rem] leading-relaxed">
             <div class="shrink-0" data-desk-room aria-hidden="true" />
@@ -1365,7 +1375,7 @@ export const Terminal = component$(() => {
               </span>
             </div>
           </div>
-        </label>
+        </div>
         <button
           type="button"
           class="lamp-switch"
@@ -1376,7 +1386,7 @@ export const Terminal = component$(() => {
       </div>
 
       {pick.open && (
-        <div class="px-3 pt-1 pb-3 sm:px-4">
+        <div class="min-h-0 overflow-y-auto px-3 pt-1 pb-3 sm:px-4">
           <ThemePick
             state={pick}
             onClose$={closePick}
@@ -1398,9 +1408,7 @@ export const Terminal = component$(() => {
             autoCorrect="off"
             autoCapitalize="off"
             enterKeyHint="send"
-            placeholder="Ask about Aman's work"
-            // Its own name: the <label> above wraps the whole log, and would
-            // otherwise make every line of output the field's name.
+            placeholder="Ask a question"
             aria-label="Ask about Aman's work, or type a command"
             /*
              * 16px on phones: iOS Safari zooms on focus of a smaller input,
@@ -1411,8 +1419,27 @@ export const Terminal = component$(() => {
             onInput$={onInput}
             onFocus$={warmAudio}
           />
+          <button
+            type="button"
+            aria-label="Send"
+            disabled={convo.phase !== "idle" || typing.value}
+            class="term-send bg-accent text-bg hidden shrink-0 items-center justify-center rounded-lg px-3 text-sm font-medium disabled:opacity-50"
+            onClick$={async (_, el) => {
+              const field = el.parentElement?.querySelector("textarea");
+              if (
+                !field?.value.trim() ||
+                convo.phase !== "idle" ||
+                typing.value
+              )
+                return;
+              el.closest("[data-shell]")?.setAttribute("data-busy", "");
+              await submit(field);
+            }}
+          >
+            Send
+          </button>
           <span
-            class="text-muted hidden shrink-0 self-end font-mono text-[0.6875rem] leading-[1.3rem] sm:inline"
+            class="term-enter text-muted hidden shrink-0 self-end font-mono text-[0.6875rem] leading-[1.3rem] sm:inline"
             aria-hidden="true"
           >
             enter ↵

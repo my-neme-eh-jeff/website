@@ -12,13 +12,18 @@ export const Contents = component$(() => {
   );
   return (
     <details class="post-text text-muted my-10 text-sm xl:hidden">
-      <summary class="hover:text-text w-fit cursor-pointer py-1">
+      <summary class="hover:text-text w-fit cursor-pointer py-1 max-sm:min-h-11 max-sm:content-center">
         Contents
       </summary>
       <ol class="marker:text-accent mt-2 grid list-decimal gap-1 pl-5 leading-6">
         {sections.map((h) => (
           <li key={h.id}>
-            <a href={`#${h.id}`}>{h.text}</a>
+            <a
+              href={`#${h.id}`}
+              class="max-sm:flex max-sm:min-h-11 max-sm:items-center"
+            >
+              {h.text}
+            </a>
           </li>
         ))}
       </ol>

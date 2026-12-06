@@ -39,6 +39,7 @@ const buildYear = new Date().getFullYear();
 
 const pages = [
   { href: "/", label: "Index" },
+  { href: "/about/", label: "About" },
   { href: "/blog/", label: "Blog" },
 ];
 
@@ -288,14 +289,14 @@ export default component$(() => {
                   {ICONS[l.label] && (
                     <svg
                       viewBox="0 0 24 24"
-                      class="mr-1.5 inline-block size-3.5 align-[-0.15em]"
+                      class="inline-block size-4 sm:mr-1.5 sm:size-3.5 sm:align-[-0.15em]"
                       fill="currentColor"
                       aria-hidden="true"
                     >
                       <path d={ICONS[l.label]} />
                     </svg>
                   )}
-                  {l.label}
+                  <span class="max-sm:sr-only">{l.label}</span>
                 </a>
               ))}
             <CircledChoice label="say hi" />

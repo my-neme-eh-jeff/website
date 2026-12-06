@@ -694,6 +694,10 @@ html:active-view-transition-type(qwik-navigation) {
 .term-log {
   mask-image: linear-gradient(to bottom, transparent, #000 1rem);
 }
+.term-log:focus-visible {
+  outline-offset: -3px;
+  mask-image: none;
+}
 
 /*
  * The prompt's box draws the focus ring for the input inside it. Its border is
@@ -774,6 +778,86 @@ html:active-view-transition-type(qwik-navigation) {
     display: block;
   }
   [data-past-title] .site-link {
+    display: none;
+  }
+}
+@media (width < 40rem) {
+  [aria-labelledby="term-suggest"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  [aria-labelledby="term-suggest"] > :first-child,
+  [aria-labelledby="term-suggest"] > button:last-child:nth-child(even) {
+    grid-column: 1 / -1;
+  }
+  [aria-labelledby="term-suggest"] button {
+    justify-content: center;
+    text-wrap: balance;
+  }
+}
+@media (width < 40rem), (pointer: coarse) and (height < 32rem) {
+  [data-site-header] {
+    align-items: center;
+    padding-top: 0.5rem;
+    gap: 0.5rem;
+  }
+  [data-site-header] nav,
+  [data-site-header] > span {
+    align-items: center;
+    gap: 0.25rem;
+  }
+  [data-site-header] :is(a, button),
+  footer :is(a, .theme-button) {
+    min-height: 2.75rem;
+    align-content: center;
+  }
+  [data-site-header] nav > a,
+  [data-site-header] .site-link {
+    min-width: 2.75rem;
+    text-align: center;
+  }
+  [data-site-header] .site-crumb {
+    min-width: 0;
+    margin-left: 0;
+    text-align: start;
+  }
+  [data-choice-panel] button {
+    min-width: 2.75rem;
+  }
+  .site-column > main {
+    padding-block: 1.5rem 2rem;
+  }
+  .site-column[data-column="stage"] > main {
+    padding-top: 0.75rem;
+  }
+  [data-shell] {
+    height: max(16rem, calc(100svh - 5rem));
+  }
+  [data-shell] .hit {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  [data-shell] .hit::after {
+    inset: 0;
+  }
+  [aria-labelledby="term-suggest"] button {
+    min-height: 2.75rem;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: 0.75rem;
+  }
+  .term-composer:has(#term-input) {
+    align-items: center;
+    padding: 0.25rem 0.25rem 0.25rem 0.625rem;
+  }
+  #term-input {
+    font-size: 1rem;
+  }
+  .term-send {
+    display: inline-flex;
+    min-height: 2.75rem;
+  }
+  .term-enter {
     display: none;
   }
 }
