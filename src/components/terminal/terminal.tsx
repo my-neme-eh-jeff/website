@@ -1379,6 +1379,7 @@ export const Terminal = component$(() => {
         <button
           type="button"
           class="lamp-switch"
+          hidden
           aria-pressed="true"
           aria-label="Desk lamp"
           title="Desk lamp"

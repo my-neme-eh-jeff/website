@@ -27,7 +27,12 @@ type Size = keyof typeof GRIDS;
 type Rgb = [number, number, number];
 
 type Msg =
-  | { type: "init"; canvas: OffscreenCanvas; coarse: boolean; calm: boolean }
+  | {
+      type: "init";
+      canvas: OffscreenCanvas;
+      interactive: boolean;
+      calm: boolean;
+    }
   | { type: "atlas"; bitmap: ImageBitmap; cellW: number; cellH: number }
   | {
       type: "layout";
@@ -55,6 +60,7 @@ type Msg =
   | { type: "state"; think?: boolean; flash?: boolean; clear?: boolean }
   | { type: "run"; on: boolean }
   | { type: "rest"; on: boolean }
+  | { type: "settle" }
   | { type: "aim"; at: Pt | null }
   | { type: "lamp"; on: boolean }
   | { type: "hover"; on: boolean }
@@ -100,6 +106,11 @@ else {
   page();
 }
 
+function openingAim(seconds: number): Pt {
+  const sweep = Math.max(0, Math.min(1, seconds - 0.5, 4 - seconds));
+  return [AIM[0] + 150 * sweep, AIM[1] + 36 * sweep];
+}
+
 function page() {
   const shell = document.querySelector<HTMLElement>("[data-shell]");
   if (!shell || shell.querySelector(".desk-light")) return;
@@ -125,7 +136,7 @@ function page() {
   } catch {
     // No storage: start at the full level.
   }
-  const coarse = matchMedia("(pointer: coarse)").matches;
+  const interactive = matchMedia("(hover: hover) and (pointer: fine)").matches;
 
   const w = new Worker(import.meta.url, { type: "module" });
   // Timers and the font load can fire after stop(); they check this first.
@@ -133,9 +144,11 @@ function page() {
   const post = (m: Msg, t: Transferable[] = []) => {
     if (!stopped) w.postMessage(m, t);
   };
-  post({ type: "init", canvas: off, coarse, calm }, [off]);
+  post({ type: "init", canvas: off, interactive, calm }, [off]);
 
-  const sw = shell.querySelector<HTMLButtonElement>(".lamp-switch");
+  const sw = interactive
+    ? shell.querySelector<HTMLButtonElement>(".lamp-switch")
+    : null;
   const composer = shell.querySelector<HTMLElement>(".term-composer");
   let switchAt: Switch | null = null;
 
@@ -149,6 +162,8 @@ function page() {
     for (const t of TOUCH_EVENTS)
       removeEventListener(t, touch, { capture: true });
     clearTimeout(restTimer);
+    shell.removeEventListener("pointerdown", settleLamp);
+    shell.removeEventListener("focusin", settleLamp);
     shell.removeEventListener("pointermove", onMove);
     shell.removeEventListener("pointerleave", onLeave);
     shell.removeEventListener("desk:restart", restart);
@@ -210,12 +225,12 @@ function page() {
 
   /** The switch's button covers its three cells, and is never under 32x28. */
   const placeSwitch = () => {
+    if (!sw) return;
     const pre = visible();
     // Its parent, not offsetParent: hidden until the desk is lit, it has none.
-    const box = sw?.parentElement?.getBoundingClientRect();
+    const box = sw.parentElement?.getBoundingClientRect();
     const at = switchAt;
-    if (!sw || !pre || !box || !at || pre.dataset["deskGrid"] !== at.size)
-      return;
+    if (!pre || !box || !at || pre.dataset["deskGrid"] !== at.size) return;
     const { cols, rows } = GRIDS[at.size];
     const pr = pre.getBoundingClientRect();
     const cw = pr.width / cols;
@@ -226,6 +241,7 @@ function page() {
     sw.style.top = `${pr.top - box.top + (at.row + 0.5) * ch - bh / 2}px`;
     sw.style.width = `${bw}px`;
     sw.style.height = `${bh}px`;
+    sw.hidden = false;
   };
 
   let atlasKey = "";
@@ -711,8 +727,20 @@ function page() {
     pointer = null;
     if (!keyed) post({ type: "aim", at: null });
   };
-  shell.addEventListener("pointermove", onMove, { passive: true });
-  shell.addEventListener("pointerleave", onLeave, { passive: true });
+  const settleLamp = () => {
+    post({ type: "settle" });
+    shell.removeEventListener("pointerdown", settleLamp);
+    shell.removeEventListener("focusin", settleLamp);
+  };
+  if (interactive) {
+    shell.addEventListener("pointermove", onMove, { passive: true });
+    shell.addEventListener("pointerleave", onLeave, { passive: true });
+  } else if (shell.contains(document.activeElement)) {
+    settleLamp();
+  } else {
+    shell.addEventListener("pointerdown", settleLamp, { passive: true });
+    shell.addEventListener("focusin", settleLamp);
+  }
 
   /*
    * Down and to its right the head can't turn to face the caret and folds
@@ -749,7 +777,7 @@ function page() {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) letGo();
   };
-  if (field && !coarse) {
+  if (field && interactive) {
     field.addEventListener("input", follow);
     field.addEventListener("keyup", onKeyUp);
     field.addEventListener("keydown", onKeyDown);
@@ -1426,7 +1454,8 @@ function worker() {
   /** The shader's time. */
   let clock = 0;
 
-  let coarse = false;
+  let interactive = false;
+  let openingSettled = false;
   let calm = false;
   let rig: Rig | null = null;
   let aim: Pt | null = null;
@@ -1877,7 +1906,8 @@ function worker() {
         put(i, lines[i]!.charCodeAt(0), INK.text, 0.55 + 0.45 * on, 1);
 
     const breathe = 0.6 + 0.4 * Math.sin(time * 2.4);
-    [...base.text].forEach((chr, k) => {
+    const baseText = interactive ? base.text : base.text.replace("[I]", "===");
+    [...baseText].forEach((chr, k) => {
       const i = base.row * cols + base.start + k;
       if (chr !== "[" && chr !== "I" && chr !== "]")
         return put(i, chr.charCodeAt(0), INK.text, 0.5 + 0.3 * on);
@@ -1962,7 +1992,8 @@ function worker() {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     const time = (now - t0 - slept) / 1000;
-    drift = drift === null ? time : resting ? drift : drift + dt;
+    drift ??= interactive ? time : 0;
+    if (!resting && !openingSettled && drawn) drift += dt;
     calmMix = calm ? Math.min(1, calmMix + dt / 0.6) : 0;
     clear =
       clearTarget > clear
@@ -2014,14 +2045,13 @@ function worker() {
     const gone = clearTarget === 1 && clear >= 1;
     const seenTo = art[1]! + art[3]! > layout.clip ? 1 : 0;
     if (!gone) {
-      // Idle, the lamp drifts over the box; touch screens have no pointer to follow.
-      const on = !coarse && !!aim;
-      const src: Pt = on
-        ? aim!
-        : [
+      const on = interactive && !!aim;
+      const src: Pt = !interactive
+        ? openingAim(drift)
+        : (aim ?? [
             AIM[0] + 22 * Math.sin(drift * 0.37),
             AIM[1] - 6 + 12 * Math.sin(drift * 0.53),
-          ];
+          ]);
       // Let go, it eases back from where the pointer last was: 0.25 s, and 0.12 s to pick it up.
       if (target && on !== aimed) {
         const from = !on && lastAim ? lastAim : target;
@@ -2259,7 +2289,7 @@ function worker() {
       slept += last - sleptAt;
     }
     if (m.type === "init") {
-      coarse = m.coarse;
+      interactive = m.interactive;
       calm = m.calm;
       calmMix = calm ? 1 : 0;
       init(m.canvas);
@@ -2305,6 +2335,7 @@ function worker() {
       quiet(performance.now());
       if (running && !was) last = performance.now();
     } else if (m.type === "rest") resting = m.on;
+    else if (m.type === "settle") openingSettled = true;
     else if (m.type === "aim") {
       aim = m.at;
       if (m.at) lastAim = m.at;
