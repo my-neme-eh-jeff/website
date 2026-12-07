@@ -782,6 +782,7 @@ export const Terminal = component$(() => {
   const submit = $(async (field: HTMLTextAreaElement) => {
     if (convo.phase !== "idle") return;
     const raw = field.value;
+    if (!raw.trim()) return;
     setField(field, "");
     await runLine(raw);
   });
