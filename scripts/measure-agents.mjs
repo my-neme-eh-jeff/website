@@ -23,10 +23,32 @@
  */
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import http from "node:http";
+import { registerHooks } from "node:module";
 import { join, dirname, extname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/*
+ * The shell's own completion list, from source: node strips the types, and
+ * this resolves the `~/` alias and the extensionless imports Vite allows.
+ */
+registerHooks({
+  resolve(spec, ctx, next) {
+    const base = spec.startsWith("~/")
+      ? join(ROOT, "src", spec.slice(2))
+      : spec.startsWith(".") && ctx.parentURL?.includes("/src/")
+        ? fileURLToPath(new URL(spec, ctx.parentURL))
+        : null;
+    const file =
+      base &&
+      [base, `${base}.ts`, join(base, "index.ts")].find(
+        (f) => existsSync(f) && statSync(f).isFile(),
+      );
+    return next(file ? pathToFileURL(file).href : spec, ctx);
+  },
+});
+const { completions } = await import("../src/components/terminal/commands.ts");
 const DIST = join(ROOT, "dist");
 const SLOW = process.argv.includes("--slow");
 const VERBOSE = process.argv.includes("--verbose");
@@ -236,6 +258,7 @@ const check = async (name, fn) => {
   }
 };
 
+const read = new Map();
 await load("/");
 const expected = [...tools.keys()].sort();
 await check("tools register", () => {
@@ -261,9 +284,52 @@ for (const path of PAGES) {
     // The desk's art and the shell's face are aria-hidden decoration.
     const art = body.match(/o_o|\|\.{6,}|:{8,}|-{12,}/);
     if (art) throw new Error(`decoration leaked: "${art[0]}"`);
+    read.set(path, body);
     return `${body.length} chars`;
   });
 }
+
+/*
+ * Nothing read-page returns may be text the browser doesn't draw, with
+ * JavaScript or without (the privacy page's switch says it needs JS until JS
+ * replaces that line). Compared as runs of words, at phone width (read-page
+ * drops what Tailwind hides until a breakpoint), so separators and markdown
+ * don't count.
+ */
+const words = (s) =>
+  s
+    .replaceAll("`", "")
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu)
+    ?.join(" ") ?? "";
+const drawnText = async (path, js) => {
+  await page.setJavaScriptEnabled(js);
+  await page.goto(BASE + path, { waitUntil: "networkidle2" });
+  const text = await page.evaluate(
+    () => (document.querySelector("main") ?? document.body).innerText,
+  );
+  await page.setJavaScriptEnabled(true);
+  return words(text);
+};
+await page.setViewport({ width: 390, height: 844 });
+for (const path of PAGES) {
+  await check(`${path}: read-page returns only drawn text`, async () => {
+    const drawn = [await drawnText(path, true), await drawnText(path, false)];
+    const unseen = (read.get(path) ?? "")
+      .replace(/\]\([^)]*\)/g, "]")
+      .split("\n")
+      .map(words)
+      .filter(
+        (line) =>
+          line.split(" ").length >= 3 && !drawn.some((d) => d.includes(line)),
+      );
+    if (unseen.length)
+      throw new Error(
+        `${unseen.length} not drawn, e.g. "${unseen[0].slice(0, 100)}"`,
+      );
+  });
+}
+await page.setViewport({ width: 1280, height: 900 });
 
 await load(PAGES[0]);
 await check("list-pages lists the sitemap", async () => {
@@ -290,11 +356,9 @@ for (const path of PAGES) {
 
 /* Every command the shell completes, through run-shell-command. */
 await load("/");
-const commands =
-  tools.get("run-shell-command")?.inputSchema?.properties?.command?.examples ??
-  [];
-await check("run-shell-command lists the shell's completions", () => {
-  if (!commands.length) throw new Error("no examples on its command input");
+const commands = completions();
+await check("the shell's completions load from source", () => {
+  if (!commands.length) throw new Error("completions() returned none");
   return `${commands.length}`;
 });
 for (const command of commands) {

@@ -84,7 +84,10 @@ const BLOCK: Record<string, string> = {
  * fetched page has no CSS, so what CSS hides would leak. Decoration is
  * `aria-hidden` here (a11y-ui). An element with Tailwind's bare `hidden` class
  * is display:none until a breakpoint shows it, and is dropped: the post's side
- * rail is `hidden xl:block`, a copy of the contents already in the post. Text only counts inside a block
+ * rail is `hidden xl:block`, a copy of the contents already in the post. A
+ * closed <dialog> or <details> isn't rendered either (the post's sample
+ * sessions open from a button). measure-agents checks every line returned is
+ * text the browser draws. Text only counts inside a block
  * element, so a control's label shows only where it sits in a sentence.
  */
 export function pageText(doc: Document, path: string): string {
@@ -94,7 +97,7 @@ export function pageText(doc: Document, path: string): string {
   ) as Element;
   main
     .querySelectorAll(
-      '[aria-hidden="true"], [hidden], [class~="hidden"], script, style, noscript, template, svg, canvas, input, textarea, select',
+      '[aria-hidden="true"], [hidden], [class~="hidden"], dialog:not([open]), details:not([open]) > :not(summary), script, style, noscript, template, svg, canvas, input, textarea, select',
     )
     // A space, so " · " between a date and a reading time still parts them.
     .forEach((n) => n.replaceWith(" "));

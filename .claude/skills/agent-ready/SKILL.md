@@ -24,10 +24,9 @@ where `*.agent.ts` files come in.
   `/sitemap.xml` (`src/agent/pages.agent.ts`). It needs exactly one `<main>`;
   verify checks.
 - **A new shell command:** `run-shell-command` lists `commandHelp()` in its
-  description and `completions()` as its input's examples
-  (`src/components/terminal/terminal.agent.ts`), and runs commands in the
-  visible shell. Add the command to `registry()` and `completions()` in
-  `commands.ts`, as for a person.
+  description (`src/components/terminal/terminal.agent.ts`) and runs commands
+  in the visible shell. Add the command to `registry()` and `completions()` in
+  `commands.ts`, as for a person; measure-agents runs every completion.
 - **A new fact in `profile.ts`:** `get-profile` returns it
   (`src/content/profile.agent.ts`); `ask-aman` answers from it.
 
@@ -85,7 +84,8 @@ so the screen and the agent agree. `src/agent/surface.ts` has the contract:
   each tool returned, `--slow` adds a 30 s stalled chat) drives Chrome with
   WebMCP on, over the DevTools protocol's WebMCP domain. Without WebMCP: the
   tools script is never fetched. With it: every tool on every page, read-page
-  on every sitemap page (real text, no desk art), open-page to each, every
+  on every sitemap page (real text, no desk art, and only text the browser
+  draws at phone width), open-page to each, every
   completion through run-shell-command, ask-aman answered, rate limited, busy
   and offline (and stalled, with `--slow`), and after a client-side
   navigation. It also checks each page is served its CSP and that Qwik is

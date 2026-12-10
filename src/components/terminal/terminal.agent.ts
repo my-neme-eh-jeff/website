@@ -8,7 +8,7 @@ import { defineTools, str } from "~/agent/types";
 import { CHAT_LOG_DAYS, MAX_USER_CHARS } from "~/content/chat";
 import { ORIGIN } from "~/content/seo";
 import { sendChat } from "./chat";
-import { commandHelp, completions } from "./commands";
+import { commandHelp } from "./commands";
 
 const NOT_HERE =
   'The shell is on the home page. Call open-page with path "/", then call this again.';
@@ -50,7 +50,6 @@ export default defineTools([
         command: {
           type: "string",
           description: "The command line, as typed at the prompt.",
-          examples: completions(),
         },
       },
       required: ["command"],
