@@ -172,6 +172,13 @@ The keys and the selectors they drive are in `src/content/palettes.ts`.
    attribute on `<html>` retints the whole site, and a hardcoded colour opts
    out of it (`src/global.css` header).
 
+## Agents read the same tree
+
+Browser-use and computer-use agents act on the accessibility tree and on what
+is visibly labelled, so the rules above are also what makes a feature usable
+by them. For agent tools (WebMCP) and when a feature needs one: the
+agent-ready skill.
+
 ## If deeper coverage is wanted
 
 `axe-core` catches ARIA and name-computation rules `verify` does not, and it

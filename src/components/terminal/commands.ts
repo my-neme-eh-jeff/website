@@ -748,6 +748,10 @@ export function run(
   ];
 }
 
+/** What `help` lists, for terminal.agent.ts. */
+export const commandHelp = () =>
+  registry().map(({ usage, summary }) => ({ usage, summary }));
+
 /** Every command word, for the shell's Tab completion. */
 export function completions(): string[] {
   return [

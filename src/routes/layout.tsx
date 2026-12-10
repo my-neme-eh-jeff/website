@@ -13,6 +13,7 @@ import {
   SAY_HI,
 } from "~/components/circled-choice/circled-choice";
 import { ThemePicker } from "~/components/theme-picker";
+import agentTools from "~/agent/register.ts?worker&url";
 import { posts, profile } from "~/content/profile";
 
 /** Routes set `column`; this layout's `head` sets the rest. */
@@ -213,8 +214,22 @@ export default component$(() => {
   useOnDocument("qidle", scrollStops);
   useOnDocument("keydown", scrollStops, { passive: true });
 
+  // WebMCP tools for browser agents (~/agent/register.ts), added like the
+  // desk light: a browser without the API fetches nothing.
+  useOnDocument(
+    "qidle",
+    sync$((_: Event, el: Element) => {
+      const src = el.getAttribute("data-agent-tools");
+      if (!src || !("modelContext" in document)) return;
+      const script = document.createElement("script");
+      script.type = "module";
+      script.src = src;
+      document.head.append(script);
+    }),
+  );
+
   return (
-    <div class="min-h-dvh">
+    <div class="min-h-dvh" data-agent-tools={agentTools}>
       <div class="field" aria-hidden="true" />
       <div class="grain-page" aria-hidden="true" />
 

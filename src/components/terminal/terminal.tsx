@@ -34,6 +34,7 @@ import {
 } from "~/content/chat";
 import { DEFAULT_PALETTE } from "~/content/palettes";
 import { profile } from "~/content/profile";
+import { SURFACE_EVENT, type SurfaceCall } from "~/agent/surface";
 import lightUrl from "~/components/desk/light.ts?worker&url";
 
 const INTRO: Line = {
@@ -89,6 +90,17 @@ const CHIP =
 
 // Suggestions are asked as they stand: the model writes them, so never `run`.
 type From = "input" | "suggestion";
+
+/** Lines as an agent reads them: links inline, errors marked. */
+function asText(printed: readonly Line[]): string {
+  return printed
+    .filter((l) => l.kind !== "in")
+    .map((l) => {
+      const text = l.link ? `${l.text} ${l.link.text}: ${l.link.href}` : l.text;
+      return l.kind === "err" ? `Error: ${text}` : text;
+    })
+    .join("\n");
+}
 
 function chatError(code: string): Line[] {
   if (code === "rate_limited") {
@@ -734,14 +746,16 @@ export const Terminal = component$(() => {
     await feedback("enter");
   });
 
-  const runLine = $(async (raw: string, from: From = "input") => {
+  /** `wait` holds until a question or probe it starts is done, for agents. */
+  const runLine = $(async (raw: string, from: From = "input", wait = false) => {
     let handedOff = false;
     try {
       await record(raw);
 
       if (from === "suggestion") {
         handedOff = true;
-        void converse(raw.trim());
+        if (wait) await converse(raw.trim());
+        else void converse(raw.trim());
         return;
       }
 
@@ -750,7 +764,8 @@ export const Terminal = component$(() => {
       });
       if (result === ASK) {
         handedOff = true;
-        void converse(raw.trim());
+        if (wait) await converse(raw.trim());
+        else void converse(raw.trim());
         return;
       }
       if (result === PICK) {
@@ -759,7 +774,8 @@ export const Terminal = component$(() => {
       }
       if (result === PING || result === TRACE) {
         handedOff = true;
-        void probe(result);
+        if (wait) await probe(result);
+        else void probe(result);
         return;
       }
       if (result === null) {
@@ -1004,6 +1020,59 @@ export const Terminal = component$(() => {
   useOnDocument("qinit", markMode);
   useOnDocument("themechange", markMode);
 
+  // Agents' commands and questions (terminal.agent.ts), run like typed ones
+  // so whoever is watching sees them. ~/agent/surface.ts has the contract.
+  useOnDocument(
+    SURFACE_EVENT,
+    $(async (e: Event) => {
+      const call = (e as CustomEvent<SurfaceCall>).detail;
+      if (call.surface !== "shell") return;
+      call.ack();
+      if (convo.phase !== "idle" || typing.value || pick.open)
+        return call.reply({
+          ok: false,
+          error: "The shell is busy with another command or answer.",
+        });
+      const raw = call.input["text"] ?? "";
+      const turns = convo.turns.length;
+      if (call.action === "ask") {
+        await record(raw);
+        await converse(raw);
+      } else {
+        await runLine(raw, "input", true);
+      }
+      // What printed after this line's echo; `clear` leaves no echo.
+      const echo = `${PROMPT} ${raw}`;
+      let at = lines.items.length - 1;
+      while (
+        at >= 0 &&
+        !(lines.items[at]!.kind === "in" && lines.items[at]!.text === echo)
+      )
+        at--;
+      const printed = at < 0 ? [] : lines.items.slice(at + 1);
+      if (call.action === "ask") {
+        const last = convo.turns.at(-1);
+        if (convo.turns.length > turns && last?.role === "assistant")
+          return call.reply({
+            ok: true,
+            text: JSON.stringify({
+              answer: last.content,
+              followUps: convo.asks,
+            }),
+          });
+        const said = printed.find((l) => l.kind === "err");
+        return call.reply({
+          ok: false,
+          error: said?.text ?? "The model could not answer that.",
+        });
+      }
+      call.reply({
+        ok: true,
+        text: at < 0 ? "Cleared the screen." : asText(printed) || "(no output)",
+      });
+    }),
+  );
+
   /**
    * @qwik.dev/core rc.3 (2026-10-16): a sync$ runs from qwikloader before the
    * default action and before any fetch or resume, and captures nothing.
@@ -1207,6 +1276,7 @@ export const Terminal = component$(() => {
     <div
       class="glass relative flex h-[max(30rem,calc(100svh_-_8rem))] flex-col overflow-hidden rounded-2xl"
       data-shell
+      data-agent-surface="shell"
       data-light={lightUrl}
     >
       <div class="border-line/60 flex items-center gap-2 border-b py-1.5 pr-3 pl-4">

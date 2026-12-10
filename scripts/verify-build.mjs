@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import http from "node:http";
+import vm from "node:vm";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +48,7 @@ import {
 } from "../src/content/motion.ts";
 import { profile, projects } from "../src/content/profile.ts";
 import { staleTabScript } from "../src/content/stale-tab.ts";
+import { ORIGIN } from "../src/content/seo.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const p = (...s) => join(ROOT, ...s);
@@ -1062,6 +1064,145 @@ check("_headers ships in dist", () => {
     "dist/_headers is missing, so hashed bundles lose their immutable " +
       "Cache-Control and every asset costs a revalidation round trip.",
   );
+});
+
+// Agent tools (src/agent/, the agent-ready skill). Read from the built
+// script, run in a sandbox whose document has a stub modelContext, so this
+// checks what ships rather than the source.
+const agentTools = await (async () => {
+  const html = read("dist", "index.html");
+  const src = html.match(
+    /<div\b[^>]*class="min-h-dvh"[^>]*data-agent-tools="([^"]+)"/,
+  )?.[1];
+  if (!src || !existsSync(p("dist", src))) return { src, tools: [], error: "" };
+  const tools = [];
+  const document = {
+    modelContext: { registerTool: async (t) => void tools.push(t) },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    dispatchEvent() {},
+    documentElement: { hasAttribute: () => false },
+  };
+  const sandbox = {
+    document,
+    navigator: {},
+    location: new URL(`${ORIGIN}/`),
+    localStorage: { getItem: () => null, setItem() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    fetch: () => Promise.reject(new Error("no network in verify")),
+    console,
+    URL,
+    setTimeout,
+    clearTimeout,
+    performance,
+    CustomEvent: class {},
+    DOMParser: class {},
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  try {
+    vm.runInNewContext(read("dist", src), sandbox, { filename: src });
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  } catch (err) {
+    // A *.agent.ts that reads the page at module scope (the agent-ready skill).
+    return { src, tools, error: err.message };
+  }
+  return { src, tools, error: "" };
+})();
+
+check("agent tools ship, and no header turns them off", () => {
+  const policies = read("dist", "_headers")
+    .split("\n")
+    .filter((l) => /^\s*Permissions-Policy:/i.test(l));
+  const off = policies.find((l) => /(^|[:,]\s*)tools=(?!\*|\(self)/i.test(l));
+  assert(!off, `a Permissions-Policy disables WebMCP: ${off?.trim()}`);
+  const { src, tools, error } = agentTools;
+  assert(src, "the layout's root has no data-agent-tools script to add");
+  assert(existsSync(p("dist", src)), `${src} isn't in dist`);
+  assert(
+    !error,
+    `${src} threw on load: ${error}. A *.agent.ts may not touch the page ` +
+      "at module scope; do it inside execute.",
+  );
+  assert(tools.length, `${src} registered no tools`);
+  return `${tools.length} tools in ${src}`;
+});
+
+check("every *.agent.ts tool is registered, and each is well formed", () => {
+  const byName = new Map(agentTools.tools.map((t) => [t.name, t]));
+  assert(byName.size === agentTools.tools.length, "two tools share a name");
+  const files = readdirSync(p("src"), { recursive: true }).filter((f) =>
+    String(f).endsWith(".agent.ts"),
+  );
+  for (const f of files) {
+    const names = [...read("src", f).matchAll(/^\s{4}name: "([^"]+)"/gm)].map(
+      (m) => m[1],
+    );
+    assert(names.length, `src/${f} declares no tools`);
+    for (const n of names)
+      assert(byName.has(n), `src/${f}'s ${n} is not in the built script`);
+  }
+  const bad = [];
+  for (const t of agentTools.tools) {
+    const why = [];
+    if (!/^[a-z]+(-[a-z]+)*$/.test(t.name)) why.push("name isn't kebab-case");
+    if (!t.title) why.push("no title");
+    if (!(t.description?.length >= 60 && t.description.length <= 2000))
+      why.push(`description is ${t.description?.length} chars, not 60-2000`);
+    if (t.inputSchema?.type !== "object")
+      why.push("inputSchema isn't an object");
+    for (const [k, v] of Object.entries(t.inputSchema?.properties ?? {}))
+      if (!v.type || !v.description)
+        why.push(`input ${k} lacks type or description`);
+    for (const k of t.inputSchema?.required ?? [])
+      if (!(k in (t.inputSchema?.properties ?? {})))
+        why.push(`requires unknown ${k}`);
+    if (typeof t.annotations?.readOnlyHint !== "boolean")
+      why.push("readOnlyHint not stated");
+    if (typeof t.execute !== "function") why.push("no execute");
+    if (why.length) bad.push(`${t.name}: ${why.join("; ")}`);
+  }
+  assert(!bad.length, bad.join("\n    "));
+  return `${files.length} files, ${byName.size} tools`;
+});
+
+check("every surface a tool calls is on a built page that answers it", () => {
+  const files = readdirSync(p("src"), { recursive: true }).filter((f) =>
+    String(f).endsWith(".agent.ts"),
+  );
+  const surfaces = new Set(
+    files.flatMap((f) =>
+      [...read("src", f).matchAll(/callSurface\(\s*"([^"]+)"/g)].map(
+        (m) => m[1],
+      ),
+    ),
+  );
+  const pages = [...PAGES, "404.html"].map((pg) => read("dist", pg));
+  for (const s of surfaces) {
+    const on = pages.filter((h) =>
+      new RegExp(`data-agent-surface="(?:[^"]* )?${s}(?: [^"]*)?"`).test(h),
+    );
+    assert(on.length, `no page marks data-agent-surface="${s}"`);
+    assert(
+      on.every((h) => /\bq-d:agent="/.test(h)),
+      `a page marks the ${s} surface but nothing there listens for the agent event`,
+    );
+  }
+  return [...surfaces].join(", ") || "none";
+});
+
+check("every sitemap page has one <main> for read-page", () => {
+  const locs = [
+    ...read("dist", "sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g),
+  ].map((m) => new URL(m[1]).pathname);
+  for (const path of locs) {
+    const file = join(path.slice(1), "index.html");
+    assert(existsSync(p("dist", file)), `sitemap lists ${path}, not in dist`);
+    const mains = read("dist", file).match(/<main\b/g)?.length ?? 0;
+    assert(mains === 1, `${path} has ${mains} <main> elements`);
+  }
+  return `${locs.length} pages`;
 });
 
 const SCRIPT =
@@ -2093,7 +2234,7 @@ check("every sideways scroller gets a tab stop when it overflows", () => {
       html.match(/<script q:func="qwik\/json">([\s\S]*?)<\/script>/)?.[1] ?? "";
     assert(
       /q-dp:keydown="#\d+"/.test(root) &&
-        /q-d:qidle="#\d+"/.test(root) &&
+        /q-d:qidle="#\d+(\|#\d+)*"/.test(root) &&
         funcs.includes("scrollStop"),
       `${page}: nothing gives overflowing boxes a tab stop.`,
     );
@@ -2488,6 +2629,10 @@ check(
 const WAKES = [
   { listener: "d:qcinit", why: "Qwik Router's startup: scroll memory" },
   { listener: "d:qrouterpopstate", why: "back and forward, a reader action" },
+  {
+    listener: "d:agent",
+    why: "an agent calling a tool (src/agent/surface.ts), the reader's action",
+  },
   {
     listener: "e:qvisible",
     page: "privacy/index.html",

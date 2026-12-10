@@ -22,6 +22,10 @@ Aman Nambisan's portfolio and blog, at
 - **Built with [Qwik 2](https://next.qwik.dev).** Every page is prerendered to
   static HTML and resumes instead of hydrating, so the text is there before any
   JavaScript runs.
+- **Usable by AI agents.** Pages are prerendered text with labelled controls,
+  and a browser with [WebMCP](https://github.com/webmachinelearning/webmcp)
+  gets tools to list, read and open every page, run any shell command and ask
+  the chat. Commands and questions on the home page run in the visible shell.
 - **$0 to host.** Cloudflare serves the pages as free static assets; a single
   Worker handles only the chat.
 - **Checked on every build.** `pnpm run verify` tests the real output: WCAG AA
