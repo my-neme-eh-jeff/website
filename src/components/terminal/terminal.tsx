@@ -1377,7 +1377,11 @@ export const Terminal = component$(() => {
           })}
         >
           <div class="flex min-h-full flex-col justify-end gap-1 font-mono text-[0.8125rem] leading-relaxed">
-            <div class="shrink-0" data-desk-room aria-hidden="true" />
+            <div
+              class="shrink-0 transition-none"
+              data-desk-room
+              aria-hidden="true"
+            />
             {/* aria-busy while streaming: the answer is announced once, whole. */}
             <div
               class="flex flex-col gap-1"
