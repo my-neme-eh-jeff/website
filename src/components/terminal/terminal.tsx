@@ -1201,7 +1201,6 @@ export const Terminal = component$(() => {
       )
         return;
       shell.setAttribute("data-room", "");
-      let rest = slot.offsetHeight;
       // Gone for the visit (broken, or hidden as text once answered), the desk
       // gives its room back once it has crumbled.
       let gone = false;
@@ -1227,11 +1226,11 @@ export const Terminal = component$(() => {
           return;
         }
         // The intro folds away with the first question, which would grow the desk.
-        if (!live.querySelector('pre[data-kind="in"]')) {
-          rest = slot.offsetHeight;
-          shell.style.removeProperty("--desk-h");
-        } else if (!shell.style.getPropertyValue("--desk-h"))
-          shell.style.setProperty("--desk-h", `${rest}px`);
+        if (!live.querySelector('pre[data-kind="in"]'))
+          slot.style.setProperty(
+            "--desk-h",
+            `${slot.getBoundingClientRect().height}px`,
+          );
         const pre = [
           ...slot.querySelectorAll<HTMLElement>("[data-desk-grid]"),
         ].find((p) => p.offsetParent !== null);
