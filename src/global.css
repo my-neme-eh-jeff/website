@@ -1183,6 +1183,14 @@ html:active-view-transition-type(qwik-navigation) {
     box-shadow: 0 10px 24px -12px rgb(0 0 0 / 0.5);
     pointer-events: none;
   }
+  .cover::before {
+    content: "";
+    position: absolute;
+    inset: 0.45rem;
+    z-index: -1;
+    border-radius: 0.5rem;
+    background: var(--term-bg);
+  }
   .cover img {
     border-radius: 0.5rem;
   }
