@@ -1244,7 +1244,14 @@ export const Terminal = component$(() => {
         const air = 0.75 * rem - (gap || 0);
         const bottom = slot.offsetTop + pre.offsetTop + pre.offsetHeight;
         const top = parseFloat(getComputedStyle(log).paddingTop) || 0;
-        room.style.height = `${Math.max(0, Math.round(bottom - top + air))}px`;
+        const height = `${Math.max(0, Math.round(bottom - top + air))}px`;
+        if (room.style.height !== height) {
+          const atBottom =
+            log.scrollTop > 0 &&
+            log.scrollHeight - log.clientHeight - log.scrollTop <= 1;
+          room.style.height = height;
+          if (atBottom) log.scrollTop = log.scrollHeight;
+        }
         const at = room.offsetTop + room.offsetHeight - air - log.scrollTop;
         const up = Math.max(0, Math.round(bottom - at));
         shell.style.setProperty("--desk-up", `${up}px`);
