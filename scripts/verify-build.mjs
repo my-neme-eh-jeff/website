@@ -2703,6 +2703,32 @@ check("the preloader ships, so <Link> prefetch has something to call", () => {
   return `${PAGES.length} pages`;
 });
 
+check("Link prefetch includes goto and the route map", () => {
+  const { bundles } = JSON.parse(read("dist", "q-manifest.json"));
+  const origins = Object.values(bundles).map((b) => b.origins ?? []);
+  const link = origins.find((files) =>
+    files.some((f) =>
+      f.includes("_Link_component_handleClientSideNavigation_"),
+    ),
+  );
+  assert(link, "Cannot find the Link click handler in the client manifest.");
+  assert(
+    link.includes("@qwik-router-config") &&
+      link.some((f) => f.includes("_useQwikRouter_goto_")),
+    "The first click has to fetch the router or route map. Check clientGroups in vite.config.ts.",
+  );
+});
+
+check("the static desk does not ship the rasterizer in the main thread", () => {
+  const { bundles } = JSON.parse(read("dist", "q-manifest.json"));
+  const files = Object.values(bundles).flatMap((b) => b.origins ?? []);
+  assert(
+    files.includes("src/components/desk/desk-art.tsx") &&
+      !files.includes("src/components/desk/desk.ts"),
+    "Check the built desk art and its imports in the client manifest.",
+  );
+});
+
 // Qwik Router doesn't announce navigations. The region starts empty, or it
 // reads the title a second time.
 check("every page has an empty route announcer", () => {

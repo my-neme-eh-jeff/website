@@ -1,18 +1,13 @@
-import { GRIDS, rasterize, segments } from "./desk";
+import type { GRIDS, segments } from "./desk";
 
-const ART = (["wide", "narrow"] as const).map((size) => ({
-  size,
-  ...GRIDS[size],
-  parts: segments(rasterize(GRIDS[size].cols, GRIDS[size].rows)),
-}));
+declare const __DESK_ART__: {
+  size: keyof typeof GRIDS;
+  parts: ReturnType<typeof segments>;
+}[];
 
-/**
- * Rendered by the route and projected into the shell, so the shell's own
- * re-renders never run the rasteriser on the client.
- */
 export const DeskArt = () => (
   <div class="desk" aria-hidden="true">
-    {ART.map(({ size, parts }) => (
+    {__DESK_ART__.map(({ size, parts }) => (
       <pre class={`desk-grid desk-${size}`} data-desk-grid={size} key={size}>
         {parts.map((s, i) =>
           s.led ? (
