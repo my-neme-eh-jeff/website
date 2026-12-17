@@ -2512,6 +2512,13 @@ check(
 
 // Navigation and view transitions
 
+check("idle motion never enumerates the document's view transitions", () => {
+  assert(
+    !/\bdocument\s*\.\s*getAnimations\s*\(/.test(motionScript),
+    "WebKit can crash sorting animations after navigation. Read animations from the field and circle elements only.",
+  );
+});
+
 /** Classes whose built rule satisfies `test`, e.g. `.grain-page{…mix-blend-mode:overlay…}`. */
 function classesWhere(test) {
   const css = readdirSync(p("dist", "assets"))

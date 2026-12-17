@@ -18,7 +18,7 @@ export const INK_AGAIN = "ink-again";
  * whose keyframes don't read as a move then a hold keeps its CSS loop.
  */
 export const motionScript = `(function(){
-if(!document.getAnimations||typeof WeakSet!=="function")return;
+if(!Element.prototype.getAnimations||typeof WeakSet!=="function")return;
 var mine=new WeakSet(),took=false,last=performance.now(),touched=last,held=0,ink=null;
 function touch(){touched=performance.now()}
 ${JSON.stringify(TOUCH_EVENTS)}.forEach(function(t){addEventListener(t,touch,{capture:true,passive:true})});
@@ -40,7 +40,9 @@ next()},D-hold)}
 next()}
 function step(){var now=performance.now();
 if(away()){if(took)held+=now-last;last=now;return}
-last=now;var l=document.getAnimations();for(var i=0;i<l.length;i++){var a=l[i];
+last=now;
+for(var el of document.querySelectorAll(".field,[data-circled-choice] button path"))
+for(var a of el.getAnimations()){
 if(a.animationName===${JSON.stringify(INK_AGAIN)}){if(a!==ink&&a.playState==="running"){ink=a;redraw(a)}continue}
 if(a.animationName!==${JSON.stringify(FIELD_ANIMATION)})continue;
 if(!mine.has(a)){if(a.playState!=="running")continue;a.pause();mine.add(a);took=true}
