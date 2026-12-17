@@ -156,6 +156,8 @@ async function navigate(browser, { slow = false } = {}) {
 
   const result = await page.evaluate(() => {
     clearInterval(window.__poll);
+    if (document.querySelector(".covers .cover:not(:has(img[srcset]))"))
+      throw new Error("Blog cover missing after client-side navigation");
     const at = (ev) => window.__nav.find((e) => e.ev === ev)?.t;
     const click = at("click");
     const since = (ev) => (at(ev) == null ? null : Math.round(at(ev) - click));

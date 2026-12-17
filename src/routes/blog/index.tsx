@@ -12,11 +12,11 @@ type ImgProps = Omit<
   QwikIntrinsicElements["img"],
   "src" | "width" | "height" | "srcSet"
 >;
-const covers = import.meta.glob<FunctionComponent<ImgProps>>(
-  "/public/blog/*/cover.jpg",
-  { query: "?jsx", import: "default", eager: true },
-);
 const Cover = ({ src, ...props }: ImgProps & { src: string }) => {
+  const covers = import.meta.glob<FunctionComponent<ImgProps>>(
+    "/public/blog/*/cover.jpg",
+    { query: "?jsx", import: "default", eager: true },
+  );
   const Img = covers[`/public${src}`];
   return Img ? <Img {...props} /> : null;
 };
