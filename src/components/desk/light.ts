@@ -1106,6 +1106,9 @@ float spill(vec2 d) {
   float k = dist / 300.0;
   return smoothstep(COS_WIDE, COS_IN, dot(v, uDir) / dist) * 0.27 * uPower / (1.0 + k * k);
 }
+float poolDotAlpha(float light) {
+  return 0.12 + light * 0.6;
+}
 
 void main() {
   vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
@@ -1138,7 +1141,7 @@ void main() {
   // The bulb's own glow goes with the lamp when it scrolls up out of sight; its light stays.
   if (on && uCalm < 0.999)
     haze = (1.0 - uCalm) * clamp((reach * mix(0.054, 0.14, dark)
-        + exp(-length(dp - uBulb) / 9.0) * uPower * mix(0.36, 0.8, dark)
+        + exp(-length(dp - uBulb) / 10.0) * uPower * mix(0.32, 0.7, dark)
           * smoothstep(uClip, uClip + 20.0 * uDpr, p.y)) * keep, 0.0, 1.0)
       * (1.0 - smoothstep(-0.5 * uDpr, 0.5 * uDpr, frame));
   // The pool's dither thins out toward the drawing's bottom, so it has no edge there.
@@ -1213,7 +1216,7 @@ void main() {
       // A solid thing's face isn't wall: the pool stops at its outline.
       gi = L * low * 1.15 > th + 0.55 ? 26.0 : 14.0;
       gc = uWarm;
-      a = 0.14 + L * 0.7;
+      a = poolDotAlpha(L);
     } else if (dark < 0.5 && shade * 1.5 > th) {
       // On paper the light is the clean page, and shadow is hatched.
       gi = 15.0;
@@ -1335,7 +1338,7 @@ void main() {
       float th = BAYER[(ci.y & 3) * 4 + (ci.x & 3)];
       if (dark > 0.5 && L * low * 1.15 > th)
         col = vec4(uWarm, 1.0) * glyph(L * low * 1.15 > th + 0.55 ? 26.0 : 14.0, fract(q))
-          * (0.14 + L * 0.7);
+          * poolDotAlpha(L);
       else if (dark < 0.5 && shade * 1.5 > th)
         col = vec4(uMuted, 1.0) * glyph(15.0, fract(q)) * (0.25 + shade * 0.6);
     }

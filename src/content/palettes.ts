@@ -292,7 +292,7 @@ const block = (c: Colours, mode: Mode): string =>
   ].join(";");
 
 const swatch = (c: Colours) =>
-  `--swatch-bg:${c.bg};--swatch-accent:${c.accent}`;
+  `--swatch-bg:${c.bg};--swatch-accent:${c.accent};--swatch-alt:${c.alt}`;
 
 /*
  * The default palette is emitted first: a one-mode palette's
