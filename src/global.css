@@ -759,6 +759,7 @@ html:active-view-transition-type(qwik-navigation) {
   transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
 }
 .site-crumb {
+  position: relative;
   visibility: hidden;
   opacity: 0;
   transition:
