@@ -1287,7 +1287,13 @@ html:active-view-transition-type(qwik-navigation) {
     width: 0.4rem;
     height: 0.4rem;
     border-radius: 50%;
-    background: color-mix(in oklab, var(--term-fg) 22%, transparent);
+    background: var(--term-dim);
+  }
+  .glance-bar i:nth-child(2) {
+    background: var(--term-yellow);
+  }
+  .glance-bar i:nth-child(3) {
+    background: var(--term-cyan);
   }
   .glance-body {
     display: flex;
@@ -1443,6 +1449,14 @@ html:active-view-transition-type(qwik-navigation) {
     inset: 32%;
     border-radius: inherit;
     background: var(--swatch-accent);
+  }
+  .theme-panel .swatch::after {
+    inset: 19%;
+    background: linear-gradient(
+      to right,
+      var(--swatch-accent) 50%,
+      var(--swatch-alt) 50%
+    );
   }
   .swatch-current {
     --swatch-bg: var(--sem-bg);
