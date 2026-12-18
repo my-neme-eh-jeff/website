@@ -144,6 +144,9 @@ export default component$(() => {
                 <p class="text-muted m-0 text-[0.9375rem] leading-normal">
                   {p.summary}
                 </p>
+                <span class="phone-only story-action" aria-hidden="true">
+                  Read article →
+                </span>
               </div>
               {p.cover && (
                 <>
@@ -151,7 +154,7 @@ export default component$(() => {
                     <Cover
                       src={p.cover.src}
                       alt=""
-                      sizes="(min-width: 64rem) 17rem, (min-width: 40rem) 14rem, 11rem"
+                      sizes="(min-width: 64rem) 17rem, (min-width: 40rem) 14rem, calc(100vw - 2.5rem)"
                       loading="lazy"
                       decoding="async"
                       class="block h-auto w-full"

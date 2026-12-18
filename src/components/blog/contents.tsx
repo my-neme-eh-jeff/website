@@ -1,7 +1,7 @@
 import { component$, untrack } from "@qwik.dev/core";
 import { useContent } from "@qwik.dev/router";
 
-export const Contents = component$(() => {
+export const Contents = component$<{ phone?: boolean }>(({ phone }) => {
   // Untracked, into plain objects: subscribed, Qwik rc.3 serialises the
   // headings again and empties an open list in the leaving page's snapshot.
   const content = useContent();
@@ -11,7 +11,12 @@ export const Contents = component$(() => {
       .map(({ id, text }) => ({ id, text })),
   );
   return (
-    <details class="post-text text-muted my-10 text-sm xl:hidden">
+    <details
+      class={[
+        "post-contents post-text text-muted my-10 text-sm xl:hidden",
+        phone ? "contents-phone" : "contents-wide",
+      ]}
+    >
       <summary class="hover:text-text w-fit cursor-pointer py-1 max-sm:min-h-11 max-sm:content-center">
         Contents
       </summary>

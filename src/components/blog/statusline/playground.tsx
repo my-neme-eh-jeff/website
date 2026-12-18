@@ -1,4 +1,4 @@
-import { component$, useSignal, type Signal } from "@qwik.dev/core";
+import { component$, useId, useSignal, type Signal } from "@qwik.dev/core";
 import { Range, Toggle } from "../controls";
 import { dur, type Repo, type State } from "./model";
 import { calm, demo, heating, wall } from "./scenarios";
@@ -14,6 +14,8 @@ const minutes = (s: number) => Math.floor(s / 60);
 const hours = (s: number) => Math.floor(s / 3600);
 
 export const Playground = component$(() => {
+  const expanded = useSignal(false);
+  const controlsId = useId();
   const ctx = useSignal(heating.context);
   const five = useSignal(heating.fiveHour?.used ?? 0);
   const fiveLeft = useSignal(minutes(heating.fiveHour?.resetsIn ?? 0));
@@ -78,7 +80,17 @@ export const Playground = component$(() => {
 
       <Statusline state={state} />
 
-      <div class="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-2">
+      <button
+        type="button"
+        class="phone-only demo-toggle"
+        aria-expanded={expanded.value}
+        aria-controls={controlsId}
+        onClick$={() => (expanded.value = !expanded.value)}
+      >
+        Adjust the simulation{" "}
+        <span aria-hidden="true">{expanded.value ? "−" : "+"}</span>
+      </button>
+      <div id={controlsId} class="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-2">
         <Range
           label="5-hour window used"
           value={five}

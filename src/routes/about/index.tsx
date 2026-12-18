@@ -39,12 +39,26 @@ const Out = ({
 
 export default component$(() => {
   return (
-    <div class="space-y-4">
+    <div class="about-page space-y-4">
       <h1 class="mb-2">{profile.name}</h1>
-      <p class="text-muted">{profile.tagline}</p>
-      <p>{profile.bio}</p>
+      <p class="text-muted wide-only">{profile.tagline}</p>
+      <p class="wide-only">{profile.bio}</p>
+      <div class="phone-only about-lead">
+        <p>{profile.motd}</p>
+        <details>
+          <summary>More about me</summary>
+          <p>{profile.bio}</p>
+        </details>
+        <nav class="jump-links" aria-label="About sections">
+          <a href="#work">Work</a>
+          <a href="#projects">Projects</a>
+          <a href="#contact">Contact</a>
+        </nav>
+      </div>
 
-      <h2 class="pt-6">Work</h2>
+      <h2 id="work" class="pt-6">
+        Work
+      </h2>
       {roles.map((r) => (
         <section key={`${r.title}${r.period}`} class="space-y-2 pt-2">
           <h3 class="font-medium">
@@ -68,7 +82,9 @@ export default component$(() => {
         </section>
       ))}
 
-      <h2 class="pt-6">Projects</h2>
+      <h2 id="projects" class="pt-6">
+        Projects
+      </h2>
       {projects.map((p) => (
         <section key={p.slug} class="space-y-2 pt-2">
           <h3 class="font-medium">{p.title}</h3>
@@ -135,7 +151,9 @@ export default component$(() => {
         ))}
       </dl>
 
-      <h2 class="pt-6">Contact</h2>
+      <h2 id="contact" class="pt-6">
+        Contact
+      </h2>
       <p>
         Email{" "}
         <a href={`mailto:${profile.email}`} class={link}>

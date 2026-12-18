@@ -1285,23 +1285,30 @@ export const Terminal = component$(() => {
       data-agent-surface="shell"
       data-light={lightUrl}
     >
-      <div class="border-line/60 flex items-center gap-2 border-b py-1.5 pr-3 pl-4">
+      <div class="term-titlebar border-line/60 flex items-center gap-2 border-b py-1.5 pr-3 pl-4">
         <h1 class="text-muted m-0 min-w-0 font-mono text-xs leading-relaxed font-normal tracking-normal">
-          <span class="text-text">{profile.name}</span>, {profile.headline}
-          {profile.employer && (
-            <>
-              {" at "}
-              <a
-                href={profile.employer.url}
-                target="_blank"
-                rel="noopener"
-                class="underline decoration-current underline-offset-2"
-              >
-                {profile.employer.name}
-                <span class="sr-only"> (opens in a new tab)</span>
-              </a>
-            </>
-          )}
+          <span class="term-identity">
+            <span class="term-name text-text">{profile.name}</span>
+            <span class="wide-only">, </span>
+            {profile.headline}
+            {profile.employer && (
+              <>
+                {" at "}
+                <a
+                  href={profile.employer.url}
+                  target="_blank"
+                  rel="noopener"
+                  class="underline decoration-current underline-offset-2"
+                >
+                  {profile.employer.name}
+                  <span class="sr-only"> (opens in a new tab)</span>
+                </a>
+              </>
+            )}
+          </span>
+          <span class="term-window-label hidden">
+            Terminal<span class="sr-only"> · {profile.name}</span>
+          </span>
         </h1>
         <button
           type="button"
@@ -1351,7 +1358,8 @@ export const Terminal = component$(() => {
       <div class="term-intro">
         <div>
           <p class="text-text m-0 px-4 pt-4 font-mono text-[0.8125rem] leading-relaxed">
-            {profile.motd}
+            <span class="wide-only">{profile.motd}</span>
+            <span class="phone-only">{profile.phoneMotd}</span>
           </p>
         </div>
       </div>

@@ -80,6 +80,14 @@ export const ThemePicker = component$(() => {
             window.siteTheme?.set(undefined, i.value as "auto");
         })}
       >
+        <button
+          class="phone-only sheet-done"
+          type="button"
+          popovertarget="theme-picker"
+          popovertargetaction="hide"
+        >
+          Done
+        </button>
         <fieldset class="min-w-0">
           <legend class="text-text mb-2 font-medium">Theme</legend>
           <div class="flex flex-col">

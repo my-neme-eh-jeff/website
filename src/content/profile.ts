@@ -21,6 +21,8 @@ export const profile = {
 
   /** The first line the shell prints. */
   motd: "I build infrastructure and agents.",
+  phoneMotd:
+    "I build infrastructure for agents and agents that run and operate on that infrastructure.",
 
   bio: "I build AI agents that do real engineering work, and the systems they run on. At Atlan, that means an agent that carries long infrastructure changes across customers in different time zones, one that catches cloud bills going wrong and works out why, and a support chatbot that now closes most tickets on its own. Much of the work is the plumbing that lets a model touch production safely, like MCP servers. I came to agents from platform engineering, where I took creating infrastructure on demand from working half the time to every time. Outside work I build machine-learning systems, like a loop where an AI keeps proposing improvements to a model and each better version ships by itself.",
 
