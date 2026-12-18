@@ -11,7 +11,7 @@ export default component$(() => {
           404
         </h1>
         <p class="text-muted m-0 text-lg">That page doesn’t exist.</p>
-        <Link href="/" class="recovery-home text-lg">
+        <Link prefetchData="off" href="/" class="recovery-home text-lg">
           Back home →
         </Link>
       </div>

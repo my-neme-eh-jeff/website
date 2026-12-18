@@ -59,6 +59,7 @@ export const head: DocumentHead = ({ url }) => {
     (p) => p.href === path || (p.href !== "/" && path.startsWith(p.href)),
   );
   return {
+    links: [{ key: "canonical", rel: "canonical", href: url.origin + path }],
     frontmatter: {
       navHref: lit?.href,
       navCurrent: lit && (lit.href === path ? "page" : "true"),
@@ -259,6 +260,7 @@ export default component$(() => {
           >
             {pages.map((p) => (
               <Link
+                prefetchData="off"
                 key={p.href}
                 href={p.href}
                 aria-current={
@@ -337,8 +339,12 @@ export default component$(() => {
             </span>
             <div class="ml-auto flex flex-wrap items-center gap-4">
               <ThemePicker />
-              <Link href="/about/">About</Link>
-              <Link href="/privacy/">Privacy</Link>
+              <Link prefetchData="off" href="/about/">
+                About
+              </Link>
+              <Link prefetchData="off" href="/privacy/">
+                Privacy
+              </Link>
               <a href="https://github.com/my-neme-eh-jeff/website">
                 Source
                 <span class="sr-only"> code for this site</span>

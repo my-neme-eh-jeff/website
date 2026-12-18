@@ -11,12 +11,15 @@
  */
 export const staleTabScript = `(function(){
 var link="",at=0,done=false;
-addEventListener("click",function(e){
+function activate(e){
 var a=e.target.closest&&e.target.closest("a[href]");
 if(e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey){at=0;return}
 link=a&&a.origin===location.origin&&!a.target&&!a.hasAttribute("download")&&a.pathname!==location.pathname?a.href:"";
-at=Date.now()},true);
-addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" ")at=Date.now()},true);
+at=Date.now()}
+addEventListener("click",activate,true);
+addEventListener("keydown",function(e){
+if(e.key==="Enter")activate(e);
+else if(e.key===" "){link="";at=e.metaKey||e.ctrlKey||e.shiftKey||e.altKey?0:Date.now()}},true);
 function recover(err){
 if(done||Date.now()-at>10000||!/dynamically imported module|Importing a module script failed/.test(String(err&&err.message||err)))return;
 done=true;

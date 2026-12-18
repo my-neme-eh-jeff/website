@@ -36,11 +36,7 @@ type SeoInput = {
   video?: string;
 };
 
-/**
- * Emits no canonical: root.tsx writes one on every page, and a route's
- * DocumentHead `links` add to the page rather than replace (@qwik.dev/router
- * rc.3, 2026-10-16), so a second would conflict.
- */
+/** The root layout supplies the canonical link for every route. */
 export function seoMeta({
   path,
   title,

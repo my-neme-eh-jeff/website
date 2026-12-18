@@ -2,7 +2,6 @@ import { component$ } from "@qwik.dev/core";
 import {
   DocumentHeadTags,
   RouterOutlet,
-  useLocation,
   useQwikRouter,
 } from "@qwik.dev/router";
 
@@ -21,7 +20,6 @@ const defaultGrounds = {
 
 export default component$(() => {
   useQwikRouter({ viewTransition: true });
-  const { url } = useLocation();
 
   return (
     <>
@@ -69,8 +67,6 @@ export default component$(() => {
 
         <DocumentHeadTags />
 
-        {/* Not url.href: land on /?a#b, open a post, press Back, and it was the canonical (2026-10-25). */}
-        <link rel="canonical" href={url.origin + url.pathname} />
         <script dangerouslySetInnerHTML={analyticsLoader} />
       </head>
       <body>

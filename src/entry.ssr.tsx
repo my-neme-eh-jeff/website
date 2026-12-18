@@ -16,9 +16,6 @@ export default createRenderer((opts) => {
         lang: "en",
         ...opts.containerAttributes,
       },
-      serverData: {
-        ...opts.serverData,
-      },
     },
   };
 });

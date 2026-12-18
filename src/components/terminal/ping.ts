@@ -24,26 +24,6 @@ type Reply = {
 
 type Failure = "rate_limited" | "offline" | "aborted";
 
-// Module scope, as chat.ts's: Ctrl+C and `clear` stop a probe.
-let inflight: AbortController | null = null;
-
-export function abortProbe(): boolean {
-  if (!inflight) return false;
-  inflight.abort();
-  inflight = null;
-  return true;
-}
-
-export function startProbe(): AbortController {
-  abortProbe();
-  inflight = new AbortController();
-  return inflight;
-}
-
-export function endProbe(controller: AbortController) {
-  if (inflight === controller) inflight = null;
-}
-
 const out = (text: string): Line => ({ kind: "out", text });
 const err = (text: string): Line => ({ kind: "err", text });
 

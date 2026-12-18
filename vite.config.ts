@@ -76,9 +76,6 @@ export default defineConfig((): UserConfig => {
       },
     },
     resolve: { tsconfigPaths: true },
-    optimizeDeps: {
-      exclude: [],
-    },
 
     server: {
       headers: {

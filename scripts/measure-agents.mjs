@@ -48,6 +48,7 @@ registerHooks({
     return next(file ? pathToFileURL(file).href : spec, ctx);
   },
 });
+const { MAX_TURNS } = await import("../src/content/chat.ts");
 const { completions } = await import("../src/components/terminal/commands.ts");
 const DIST = join(ROOT, "dist");
 const SLOW = process.argv.includes("--slow");
@@ -103,7 +104,7 @@ for (const l of readFileSync(join(DIST, "_headers"), "utf8").split("\n")) {
   const m = l.match(/^\s+Content-Security-Policy:\s*(.*)$/);
   if (m) csp.set(rule, m[1]);
 }
-const api = { mode: "ok", hits: 0 };
+const api = { mode: "ok", hits: 0, cancelled: false };
 const line = (o) => JSON.stringify(o) + "\n";
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
@@ -117,11 +118,20 @@ const server = http.createServer(async (req, res) => {
         .writeHead(429, { "content-type": "application/json" })
         .end(JSON.stringify({ error: "rate_limited" }));
     res.writeHead(200, { "content-type": "application/x-ndjson" });
+    if (api.mode === "hold") {
+      res.once("close", () => {
+        api.cancelled = !res.writableEnded;
+      });
+      res.setTimeout(10000, () => res.end());
+      res.write(line({ type: "desk", cold: true }));
+      return;
+    }
     res.write(line({ type: "desk", cold: false }));
-    const words =
-      api.mode === "stall"
-        ? ["He ", "builds"]
-        : "He builds agents and the platforms they run on.".split(/(?<= )/);
+    let words = "He builds agents and the platforms they run on.".split(
+      /(?<= )/,
+    );
+    if (api.mode === "stall") words = ["He ", "builds"];
+    if (api.mode === "sequence") words = [`Example answer ${api.hits}`];
     for (const w of words) {
       res.write(line({ type: "token", text: w }));
       await sleep(150);
@@ -171,6 +181,7 @@ async function launch(webmcp) {
     executablePath: CHROME,
     headless: true,
     args: [
+      "--mute-audio",
       "--use-angle=metal",
       ...(webmcp ? ["--enable-features=WebMCP"] : []),
     ],
@@ -390,18 +401,59 @@ await check("ask-aman answers in the shell", async () => {
   if (!shown.includes("What has he built?"))
     throw new Error("the question isn't on screen");
 });
+await check(
+  "ask-aman returns the new answer after its history fills",
+  async () => {
+    api.mode = "sequence";
+    const count = Math.ceil(MAX_TURNS / 2) + 2;
+    for (let i = 0; i < count; i++) {
+      const expected = `Example answer ${api.hits + 1}`;
+      const r = JSON.parse(
+        await invoke("ask-aman", { question: `Example question ${i + 1}?` }),
+      );
+      if (r.answer !== expected)
+        throw new Error(`Expected "${expected}", got "${r.answer}"`);
+    }
+  },
+);
+
+await check(
+  "Tab completes a command and leaves a free-form question",
+  async () => {
+    const input = "#term-input";
+    await page.focus(input);
+    await page.type(input, "whoa");
+    await page.keyboard.press("Tab");
+    await page.waitForFunction(
+      () => document.querySelector("#term-input").value === "whoami",
+    );
+    await page.$eval(input, (el) => {
+      el.value = "A free-form question";
+    });
+    await page.keyboard.press("Tab");
+    if (await page.$eval(input, (el) => el === document.activeElement))
+      throw new Error("Tab stayed in the textarea");
+  },
+);
+
 await check("ask-aman when rate limited", async () => {
   api.mode = "429";
   const text = await invoke("ask-aman", { question: "Who is he?" });
   if (!/Too many questions/.test(text)) throw new Error(text);
 });
-await check("ask-aman while the shell is busy", async () => {
+await check("two simultaneous asks share one shell request", async () => {
   api.mode = "ok";
-  const first = invoke("ask-aman", { question: "What does he do?" });
-  await sleep(250);
-  const second = await invoke("ask-aman", { question: "And?" });
-  if (!/busy/.test(second)) throw new Error(second);
-  await first;
+  const before = api.hits;
+  const replies = await Promise.all([
+    invoke("ask-aman", { question: "What does he do?" }),
+    invoke("ask-aman", { question: "And?" }),
+  ]);
+  if (
+    api.hits !== before + 1 ||
+    !replies.some((r) => /busy/.test(r)) ||
+    !replies.some((r) => r.includes("He builds agents"))
+  )
+    throw new Error(JSON.stringify(replies));
 });
 await check("ask-aman when the desk is off", async () => {
   api.mode = "404";
@@ -414,6 +466,22 @@ if (SLOW)
     const text = await invoke("ask-aman", { question: "Stall?" });
     if (!/stopped partway/.test(text)) throw new Error(text);
   });
+await check("leaving Home cancels a pending shell answer", async () => {
+  await load("/");
+  api.mode = "hold";
+  api.cancelled = false;
+  await page.type("#term-input", "Example pending question?");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("[data-shell][data-cold]");
+  await page.click('header nav a[href="/about/"]');
+  await page.waitForFunction(
+    () =>
+      location.pathname === "/about/" &&
+      !document.querySelector("[data-shell]"),
+  );
+  for (let i = 0; i < 30 && !api.cancelled; i++) await sleep(100);
+  if (!api.cancelled) throw new Error("the chat connection stayed open");
+});
 await check("ask-aman off the home page", async () => {
   api.mode = "ok";
   await load("/about/");

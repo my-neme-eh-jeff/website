@@ -23,24 +23,20 @@ export type Handlers = {
   next: (question: string) => void;
 };
 
-// Module scope: an AbortController can't be serialised into a Qwik store.
-let inflight: AbortController | null = null;
-
-/** Silence after the first token that counts as a hung answer. */
+/** One direct question at a time when there is no mounted terminal. */
+let direct: AbortController | undefined;
 const STALL_MS = 30_000;
 
-/** Stop the answer being generated, if there is one. */
-export function abortChat(): boolean {
-  if (!inflight) return false;
-  inflight.abort();
-  inflight = null;
-  return true;
-}
-
-export async function sendChat(turns: Turn[], on: Handlers): Promise<Outcome> {
-  abortChat();
-  const controller = new AbortController();
-  inflight = controller;
+export async function sendChat(
+  turns: Turn[],
+  on: Handlers,
+  owner?: AbortController,
+): Promise<Outcome> {
+  const controller = owner ?? new AbortController();
+  if (!owner) {
+    direct?.abort();
+    direct = controller;
+  }
   const started = performance.now();
   let firstTokenMs = -1;
   let answered = false;
@@ -153,6 +149,6 @@ export async function sendChat(turns: Turn[], on: Handlers): Promise<Outcome> {
     };
   } finally {
     clearTimeout(stall);
-    if (inflight === controller) inflight = null;
+    if (direct === controller) direct = undefined;
   }
 }

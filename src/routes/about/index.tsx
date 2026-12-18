@@ -115,7 +115,7 @@ export default component$(() => {
           <ul class="list-disc space-y-2 pl-5">
             {posts.map((p) => (
               <li key={p.slug}>
-                <Link href={`/blog/${p.slug}/`} class={link}>
+                <Link prefetchData="off" href={`/blog/${p.slug}/`} class={link}>
                   {p.title}
                 </Link>
                 <span class="text-muted">: {p.summary}</span>

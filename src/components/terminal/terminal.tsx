@@ -3,6 +3,9 @@ import {
   useOnDocument,
   useSignal,
   useStore,
+  useTask$,
+  noSerialize,
+  type NoSerialize,
   $,
   sync$,
   Slot,
@@ -22,10 +25,10 @@ import {
   TRACE,
   type Line,
 } from "./commands";
-import { abortProbe, endProbe, pingDesk, startProbe, traceDesk } from "./ping";
+import { pingDesk, traceDesk } from "./ping";
 import { ThemePick, PICKS, type PickState } from "./theme-pick";
 import { FACE_COLS, Face, Wire } from "./wire";
-import { abortChat, sendChat, type Outcome, type Turn } from "./chat";
+import { sendChat, type Outcome, type Turn } from "./chat";
 import {
   KNOWN_HREFS,
   MAX_ASSISTANT_CHARS,
@@ -34,8 +37,17 @@ import {
 } from "~/content/chat";
 import { DEFAULT_PALETTE } from "~/content/palettes";
 import { profile } from "~/content/profile";
-import { SURFACE_EVENT, type SurfaceCall } from "~/agent/surface";
+import {
+  SURFACE_EVENT,
+  type SurfaceCall,
+  type SurfaceReply,
+} from "~/agent/surface";
 import lightUrl from "~/components/desk/light.ts?worker&url";
+
+const completionWords = completions().join("\n");
+type CompletionField = HTMLTextAreaElement & {
+  completion?: { base: string; last: string; index: number };
+};
 
 const INTRO: Line = {
   kind: "hint",
@@ -357,11 +369,12 @@ function untilDone(fn: () => boolean, tries = 30) {
   }, 0);
 }
 
-function stickToBottom(lineCount: number) {
+function stickToBottom(shell: HTMLElement | undefined, lineCount: number) {
+  const body = shell?.querySelector<HTMLElement>(".term-log");
+  if (!body) return;
   let scrolled = false;
   untilDone(() => {
-    const body = document.querySelector<HTMLElement>(".term-log");
-    if (!body) return false;
+    if (!body.isConnected) return true;
     if (body.querySelectorAll("pre").length < lineCount) return false;
     body.scrollTop = body.scrollHeight;
     // Twice: a diagram can grow a scrollbar after the count is met.
@@ -390,9 +403,9 @@ function shellColumns(): number {
 let following = false;
 
 /** Once a frame: each read forces a layout, and tokens land faster than frames. */
-function followIfPinned() {
+function followIfPinned(shell: HTMLElement) {
   if (following) return;
-  const body = document.querySelector<HTMLElement>(".term-log");
+  const body = shell.querySelector<HTMLElement>(".term-log");
   if (!body) return;
   if (body.scrollHeight - body.scrollTop - body.clientHeight > 32) return;
   following = true;
@@ -406,16 +419,16 @@ function followIfPinned() {
  * The chip row only grows until `clear`: each change of height moves every
  * chip under the pointer, and questions can be clicked while others land.
  */
-function holdChipRow(hold: boolean) {
-  const row = document.querySelector<HTMLElement>(
+function holdChipRow(shell: HTMLElement | undefined, hold: boolean) {
+  const row = shell?.querySelector<HTMLElement>(
     '[aria-labelledby="term-suggest"]',
   );
   if (row) row.style.minHeight = hold ? `${row.offsetHeight}px` : "";
 }
 
 /** For the rest of the visit: the desk breaks once an answer is in. */
-function markAnswered() {
-  document.querySelector("[data-shell]")?.setAttribute("data-answered", "");
+function markAnswered(shell: HTMLElement) {
+  shell.setAttribute("data-answered", "");
 }
 
 /**
@@ -423,14 +436,11 @@ function markAnswered() {
  * drawn desk goes dark while it hasn't. Only a reply tells: the desk's comes
  * with a desk event and stats, Poe's with neither or after a fallback event.
  */
-function markDesk(up: boolean) {
-  document
-    .querySelector("[data-shell]")
-    ?.toggleAttribute("data-desk-down", !up);
+function markDesk(shell: HTMLElement, up: boolean) {
+  shell.toggleAttribute("data-desk-down", !up);
 }
 
-function clearBusy() {
-  const shell = document.querySelector("[data-shell]");
+function clearBusy(shell: HTMLElement | undefined) {
   shell?.removeAttribute("data-busy");
   shell?.removeAttribute("data-cold");
 }
@@ -459,8 +469,12 @@ function restartDesk() {
 export const Terminal = component$(() => {
   const lines = useStore<{ items: Line[] }>({ items: [INTRO] });
   const partial = useSignal("");
-
-  const tab = useStore({ base: "", last: "", i: -1, armed: false });
+  const host = useSignal<HTMLElement>();
+  const active = useSignal<NoSerialize<AbortController>>();
+  useTask$(({ track, cleanup }) => {
+    const controller = track(() => active.value);
+    if (controller) cleanup(() => controller.abort());
+  });
 
   const convo = useStore<{
     phase: Phase;
@@ -491,9 +505,8 @@ export const Terminal = component$(() => {
   });
 
   /*
-   * @qwik.dev/optimizer 2.1.0-beta.9 (2026-10-16) captures only bindings
-   * declared above a `$()`, so state goes first. Not named `history`: a
-   * missed capture of that resolves to window.history instead of throwing.
+   * Declare captured state before its QRL. With optimizer 2.1.0-rc.11,
+   * capturing a later const can read it before initialization during SSG.
    */
   const cmdHistory = useStore<{ past: string[]; cursor: number }>({
     past: [],
@@ -516,118 +529,146 @@ export const Terminal = component$(() => {
     await haptic(tone === "chrome" ? "key" : tone);
   });
 
-  const converseInner = $(async (text: string) => {
-    const epoch = convo.cleared;
-    const say = (more: Line[]) => {
-      if (convo.cleared !== epoch) return;
-      lines.items = [...lines.items, ...more];
-      stickToBottom(renderGroups(lines.items).length);
-    };
+  const converseInner = $(
+    async (
+      text: string,
+      controller: AbortController,
+    ): Promise<SurfaceReply> => {
+      const stopped: SurfaceReply = {
+        ok: false,
+        error: "The answer was stopped.",
+      };
+      const shell = host.value;
+      if (!shell?.isConnected) return stopped;
+      const epoch = convo.cleared;
+      const current = () => shell.isConnected && convo.cleared === epoch;
+      const say = (more: Line[]) => {
+        if (!current()) return;
+        lines.items = [...lines.items, ...more];
+        stickToBottom(shell, renderGroups(lines.items).length);
+      };
 
-    if (text.length > MAX_USER_CHARS) {
-      return say([
-        {
-          kind: "err",
-          text: `Keep it under ${MAX_USER_CHARS} characters, please.`,
-        },
-      ]);
-    }
-
-    const turns: Turn[] = [
-      ...convo.turns,
-      { role: "user" as const, content: text },
-    ].slice(-MAX_TURNS);
-    convo.phase = "answering";
-    convo.landed = [];
-    await feedback("enter");
-
-    // Created with its first word, so no blank row sits above the busy line.
-    let answer: Line | null = null;
-    let got = "";
-    // Before aria-busy drops, so the finished answer is announced once.
-    const settle = () => {
-      convo.note = "";
-      const done = answer as Line | null;
-      if (done) {
-        done.text = partial.value;
-        done.live = false;
+      if (text.length > MAX_USER_CHARS) {
+        const error = `Keep it under ${MAX_USER_CHARS} characters, please.`;
+        say([{ kind: "err", text: error }]);
+        return { ok: false, error };
       }
-    };
-    let outcome: Outcome;
-    let fromDesk = false;
-    try {
-      outcome = await sendChat(turns, {
-        desk: (cold) => {
-          fromDesk = true;
-          markDesk(true);
-          if (!cold) return;
-          convo.note = "cold start, ~20s";
-          document.querySelector("[data-shell]")?.setAttribute("data-cold", "");
-        },
-        fallback: () => {
-          fromDesk = false;
-        },
-        token: (t) => {
-          if (convo.cleared !== epoch) return;
-          got = (got + t).trimStart();
-          if (!got) return;
-          // gpt-oss uses asterisks for emphasis and bullets even when told not to.
-          partial.value = got.replace(/^(\s*)\* /gm, "$1- ").replace(/\*/g, "");
-          if (answer) {
-            followIfPinned();
-            return;
-          }
-          convo.note = "";
-          clearBusy();
-          say([{ kind: "ai", text: "", live: true }]);
-          answer = lines.items[lines.items.length - 1]!;
-        },
-        answered: () => {
-          if (convo.cleared !== epoch) return;
-          settle();
-          clearBusy();
-          if (got) markAnswered();
-          holdChipRow(true);
-          convo.phase = "suggesting";
-        },
-        next: (q) => {
-          if (convo.cleared !== epoch) return;
-          convo.landed = [...convo.landed, q];
-        },
-      });
-    } finally {
-      settle();
-      // Busy straight through to a queued question, so nothing slips in.
-      convo.phase = convo.queued ? "answering" : "idle";
-    }
 
-    if (outcome.ok && got) markDesk(fromDesk || !!outcome.stats);
-    else if (!outcome.ok && outcome.code === "offline") markDesk(false);
-    if (convo.cleared !== epoch) return;
-    if (outcome.ok) {
-      if (got) markAnswered();
-      convo.turns = [
-        ...turns,
-        {
-          role: "assistant" as const,
-          content: got.slice(0, MAX_ASSISTANT_CHARS),
-        },
-      ];
-      // Even with no new questions, so none already asked is offered again.
-      convo.asks = offer(
-        outcome.next,
-        convo.asks,
-        turns.filter((t) => t.role === "user").map((t) => t.content),
-      );
-      // Stats come with `done`, which a reply cut off early never gets.
-      if (outcome.stats) say([{ kind: "meta", text: statsLine(outcome) }]);
-    } else if (outcome.code !== "aborted") {
-      say(chatError(outcome.code));
-      await feedback("error");
-    } else if (got) {
-      say([{ kind: "meta", text: "stopped" }]);
-    }
-  });
+      const turns: Turn[] = [
+        ...convo.turns,
+        { role: "user" as const, content: text },
+      ].slice(-MAX_TURNS);
+      convo.phase = "answering";
+      convo.landed = [];
+
+      // Created with its first word, so no blank row sits above the busy line.
+      let answer: Line | null = null;
+      let got = "";
+      // Before aria-busy drops, so the finished answer is announced once.
+      const settle = () => {
+        convo.note = "";
+        const done = answer as Line | null;
+        if (done) {
+          done.text = partial.value;
+          done.live = false;
+        }
+      };
+      let outcome: Outcome;
+      let fromDesk = false;
+      try {
+        await feedback("enter");
+        if (!current() || controller.signal.aborted) return stopped;
+        outcome = await sendChat(
+          turns,
+          {
+            desk: (cold) => {
+              if (!current()) return;
+              fromDesk = true;
+              markDesk(shell, true);
+              if (!cold) return;
+              convo.note = "cold start, ~20s";
+              shell.setAttribute("data-cold", "");
+            },
+            fallback: () => {
+              fromDesk = false;
+            },
+            token: (t) => {
+              if (!current()) return;
+              got = (got + t).trimStart();
+              if (!got) return;
+              // gpt-oss uses asterisks for emphasis and bullets even when told not to.
+              partial.value = got
+                .replace(/^(\s*)\* /gm, "$1- ")
+                .replace(/\*/g, "");
+              if (answer) {
+                followIfPinned(shell);
+                return;
+              }
+              convo.note = "";
+              clearBusy(shell);
+              say([{ kind: "ai", text: "", live: true }]);
+              answer = lines.items[lines.items.length - 1]!;
+            },
+            answered: () => {
+              if (!current()) return;
+              settle();
+              clearBusy(shell);
+              if (got) markAnswered(shell);
+              holdChipRow(shell, true);
+              convo.phase = "suggesting";
+            },
+            next: (q) => {
+              if (!current()) return;
+              convo.landed = [...convo.landed, q];
+            },
+          },
+          controller,
+        );
+      } finally {
+        if (current()) settle();
+        // Busy straight through to a queued question, so nothing slips in.
+        convo.phase = convo.queued ? "answering" : "idle";
+      }
+
+      if (!current()) return stopped;
+      if (outcome.ok && got) markDesk(shell, fromDesk || !!outcome.stats);
+      else if (!outcome.ok && outcome.code === "offline")
+        markDesk(shell, false);
+      if (outcome.ok) {
+        if (got) markAnswered(shell);
+        convo.turns = [
+          ...turns,
+          {
+            role: "assistant" as const,
+            content: got.slice(0, MAX_ASSISTANT_CHARS),
+          },
+        ];
+        // Even with no new questions, so none already asked is offered again.
+        convo.asks = offer(
+          outcome.next,
+          convo.asks,
+          turns.filter((t) => t.role === "user").map((t) => t.content),
+        );
+        // Stats come with `done`, which a reply cut off early never gets.
+        if (outcome.stats) say([{ kind: "meta", text: statsLine(outcome) }]);
+        return {
+          ok: true,
+          text: JSON.stringify({
+            answer: got.slice(0, MAX_ASSISTANT_CHARS),
+            followUps: convo.asks,
+          }),
+        };
+      } else if (outcome.code !== "aborted") {
+        const message = chatError(outcome.code);
+        say(message);
+        await feedback("error");
+        return { ok: false, error: message[0]!.text };
+      } else if (got) {
+        say([{ kind: "meta", text: "stopped" }]);
+      }
+      return stopped;
+    },
+  );
 
   const record = $(async (raw: string) => {
     const shown =
@@ -641,41 +682,59 @@ export const Terminal = component$(() => {
     }
   });
 
-  const converse = $(async (text: string) => {
-    try {
-      for (let ask = text; ask;) {
-        await converseInner(ask);
-        ask = convo.queued;
-        convo.queued = "";
-        if (ask) await record(ask);
+  const converse = $(
+    async (text: string, echo = false): Promise<SurfaceReply> => {
+      if (active.value)
+        return {
+          ok: false,
+          error: "The shell is busy with another command or answer.",
+        };
+      let controller = new AbortController();
+      active.value = noSerialize(controller);
+      try {
+        if (echo) await record(text);
+        const first = await converseInner(text, controller);
+        while (host.value?.isConnected && convo.queued) {
+          const ask = convo.queued;
+          convo.queued = "";
+          controller = new AbortController();
+          active.value = noSerialize(controller);
+          await record(ask);
+          await converseInner(ask, controller);
+        }
+        return first;
+      } finally {
+        active.value = undefined;
+        clearBusy(host.value);
       }
-    } finally {
-      clearBusy();
-    }
-  });
+    },
+  );
 
   /** `ping desk` and `traceroute desk`, printed as each hop answers. */
   const probe = $(async (kind: typeof PING | typeof TRACE) => {
     const epoch = convo.cleared;
-    const controller = startProbe();
+    const shell = host.value;
+    if (!shell?.isConnected || active.value) return;
+    const controller = new AbortController();
+    active.value = noSerialize(controller);
     convo.phase = "answering";
-    await feedback("enter");
-    const shell = document.querySelector("[data-shell]");
     try {
+      await feedback("enter");
+      if (!shell.isConnected || controller.signal.aborted) return;
       await (kind === PING ? pingDesk : traceDesk)({
         say: (more) => {
-          if (convo.cleared !== epoch) return;
+          if (!shell.isConnected || convo.cleared !== epoch) return;
           lines.items = [...lines.items, ...more];
-          stickToBottom(renderGroups(lines.items).length);
+          stickToBottom(shell, renderGroups(lines.items).length);
         },
         pulse: (dir) =>
-          shell?.dispatchEvent(new CustomEvent("desk:pulse", { detail: dir })),
+          shell.dispatchEvent(new CustomEvent("desk:pulse", { detail: dir })),
         signal: controller.signal,
       });
     } finally {
-      endProbe(controller);
+      if (active.value === controller) active.value = undefined;
       convo.phase = "idle";
-      clearBusy();
+      clearBusy(shell);
     }
   });
 
@@ -722,7 +781,7 @@ export const Terminal = component$(() => {
           text: `Kept ${PICKS.find((x) => x.id === pick.saved)?.name ?? pick.saved}.`,
         };
     lines.items = [...lines.items, said];
-    stickToBottom(renderGroups(lines.items).length);
+    stickToBottom(host.value, renderGroups(lines.items).length);
     if (ours)
       untilDone(() => {
         const el = document.getElementById("term-input");
@@ -734,15 +793,14 @@ export const Terminal = component$(() => {
   });
 
   const clearScreen = $(async () => {
-    abortChat();
-    abortProbe();
+    active.value?.abort();
     convo.queued = "";
     convo.cleared++;
     lines.items = [];
     convo.turns = [];
     convo.asks = SEED_QUESTIONS;
     convo.landed = [];
-    holdChipRow(false);
+    holdChipRow(host.value, false);
     await feedback("enter");
   });
 
@@ -788,10 +846,10 @@ export const Terminal = component$(() => {
       if (colours) window.siteTheme?.set(colours.name, colours.mode);
       // A restart scrolls up to the desk instead of down to its own line.
       if (result.some((l) => l.desk === "restart")) restartDesk();
-      else stickToBottom(renderGroups(lines.items).length);
+      else stickToBottom(host.value, renderGroups(lines.items).length);
       await feedback(result.some((l) => l.kind === "err") ? "error" : "enter");
     } finally {
-      if (!handedOff) clearBusy();
+      if (!handedOff) clearBusy(host.value);
     }
   });
 
@@ -808,7 +866,7 @@ export const Terminal = component$(() => {
     // The answer is whole, so stop writing the rest and ask this one.
     if (convo.phase === "suggesting" && convo.landed.includes(q)) {
       convo.queued = q;
-      abortChat();
+      active.value?.abort();
     }
   });
 
@@ -840,11 +898,9 @@ export const Terminal = component$(() => {
    * (`qwik/no-async-prevent-default`). keyGuard does it.
    */
   const onKeyDown = $(async (e: KeyboardEvent) => {
-    if (e.key !== "Tab") tab.armed = false;
-
     // Not a signal fed by `input` events: on a page's first Enter those may
     // not have run yet.
-    const field = e.target as HTMLTextAreaElement;
+    const field = e.target as CompletionField;
 
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       await submit(field);
@@ -859,7 +915,8 @@ export const Terminal = component$(() => {
       }
       if (k === "c") {
         if (window.getSelection()?.toString()) return;
-        if (abortChat() || abortProbe()) {
+        if (active.value && !active.value.signal.aborted) {
+          active.value.abort();
           await feedback("error");
           return;
         }
@@ -869,7 +926,7 @@ export const Terminal = component$(() => {
         ];
         setField(field, "");
         cmdHistory.cursor = -1;
-        stickToBottom(renderGroups(lines.items).length);
+        stickToBottom(host.value, renderGroups(lines.items).length);
         await feedback("error");
         return;
       }
@@ -894,26 +951,30 @@ export const Terminal = component$(() => {
     }
 
     if (e.key === "Tab") {
-      if (e.shiftKey) return;
+      if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
 
-      const continuing = tab.armed && field.value === tab.last;
-      const base = continuing ? tab.base : field.value.trimStart();
+      const cycle = field.completion;
+      const continuing = cycle && field.value === cycle.last;
+      const base = continuing ? cycle.base : field.value.trimStart();
       if (!base) return;
 
-      const matches = completions().filter((c) => c.startsWith(base));
+      const matches = completionWords
+        .split("\n")
+        .filter((c) => c.startsWith(base));
       if (matches.length === 0) return;
 
       if (matches.length === 1) {
+        delete field.completion;
+        if (matches[0] === base) return;
         setField(field, matches[0]!);
-        tab.armed = false;
         await feedback("key");
         return;
       }
 
       if (continuing) {
-        tab.i = (tab.i + 1) % matches.length;
-        setField(field, matches[tab.i]!);
-        tab.last = field.value;
+        cycle.index = (cycle.index + 1) % matches.length;
+        setField(field, matches[cycle.index]!);
+        cycle.last = field.value;
         await feedback("key");
         return;
       }
@@ -921,7 +982,7 @@ export const Terminal = component$(() => {
       const common = commonPrefix(matches);
       if (common.length > base.length) {
         setField(field, common);
-        tab.armed = false;
+        delete field.completion;
         await feedback("key");
         return;
       }
@@ -931,11 +992,8 @@ export const Terminal = component$(() => {
         { kind: "in", text: `${PROMPT} ${base}` },
         ...matches.map((m) => ({ kind: "out" as const, text: `  ${m}` })),
       ];
-      stickToBottom(renderGroups(lines.items).length);
-      tab.base = base;
-      tab.i = -1;
-      tab.last = field.value;
-      tab.armed = true;
+      stickToBottom(host.value, renderGroups(lines.items).length);
+      field.completion = { base, last: field.value, index: -1 };
       return;
     }
 
@@ -955,7 +1013,7 @@ export const Terminal = component$(() => {
         text: `Sounds ${next ? "off" : "on"}. This choice is remembered on this device.`,
       },
     ];
-    stickToBottom(renderGroups(lines.items).length);
+    stickToBottom(host.value, renderGroups(lines.items).length);
     if (!next) await sound("chrome");
     await haptic("key");
   });
@@ -996,7 +1054,7 @@ export const Terminal = component$(() => {
             : `${next === "dark" ? "Dark" : "Light"} mode. This choice is remembered on this device.`,
       },
     ];
-    stickToBottom(renderGroups(lines.items).length);
+    stickToBottom(host.value, renderGroups(lines.items).length);
     await feedback("chrome");
   });
 
@@ -1028,19 +1086,14 @@ export const Terminal = component$(() => {
       const call = (e as CustomEvent<SurfaceCall>).detail;
       if (call.surface !== "shell") return;
       call.ack();
-      if (convo.phase !== "idle" || typing.value || pick.open)
+      if (active.value || convo.phase !== "idle" || typing.value || pick.open)
         return call.reply({
           ok: false,
           error: "The shell is busy with another command or answer.",
         });
       const raw = call.input["text"] ?? "";
-      const turns = convo.turns.length;
-      if (call.action === "ask") {
-        await record(raw);
-        await converse(raw);
-      } else {
-        await runLine(raw, "input", true);
-      }
+      if (call.action === "ask") return call.reply(await converse(raw, true));
+      await runLine(raw, "input", true);
       // What printed after this line's echo; `clear` leaves no echo.
       const echo = `${PROMPT} ${raw}`;
       let at = lines.items.length - 1;
@@ -1050,22 +1103,6 @@ export const Terminal = component$(() => {
       )
         at--;
       const printed = at < 0 ? [] : lines.items.slice(at + 1);
-      if (call.action === "ask") {
-        const last = convo.turns.at(-1);
-        if (convo.turns.length > turns && last?.role === "assistant")
-          return call.reply({
-            ok: true,
-            text: JSON.stringify({
-              answer: last.content,
-              followUps: convo.asks,
-            }),
-          });
-        const said = printed.find((l) => l.kind === "err");
-        return call.reply({
-          ok: false,
-          error: said?.text ?? "The model could not answer that.",
-        });
-      }
       call.reply({
         ok: true,
         text: at < 0 ? "Cleared the screen." : asText(printed) || "(no output)",
@@ -1078,7 +1115,8 @@ export const Terminal = component$(() => {
    * default action and before any fetch or resume, and captures nothing.
    * Shift+Tab, and Tab on an empty field, must still leave (WCAG 2.1.2).
    */
-  const keyGuard = sync$((e: KeyboardEvent, el: HTMLTextAreaElement) => {
+  const keyGuard = sync$((e: KeyboardEvent, el: CompletionField) => {
+    if (e.key !== "Tab") delete el.completion;
     // Enter sends, and Shift+Enter is the field's own new line. Busy is marked
     // here: on a page's first Enter, no `$()` handler can run until Qwik has
     // resumed and fetched it.
@@ -1094,8 +1132,18 @@ export const Terminal = component$(() => {
       );
       return;
     }
-    if (e.key === "Tab" && !e.shiftKey && el.value.trim() !== "") {
-      e.preventDefault();
+    if (e.key === "Tab") {
+      if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
+      const prefix = el.value.trimStart();
+      if (
+        prefix &&
+        (el.completion?.last === el.value ||
+          el.dataset["completions"]
+            ?.split("\n")
+            .some((word) => word !== prefix && word.startsWith(prefix)))
+      ) {
+        e.preventDefault();
+      }
       return;
     }
     if (e.key === "PageUp" || e.key === "PageDown") {
@@ -1281,6 +1329,7 @@ export const Terminal = component$(() => {
   return (
     <div
       class="glass relative flex h-[max(30rem,calc(100svh_-_8rem))] flex-col overflow-hidden rounded-2xl"
+      ref={host}
       data-shell
       data-agent-surface="shell"
       data-light={lightUrl}
@@ -1492,6 +1541,7 @@ export const Terminal = component$(() => {
           </span>
           <textarea
             id="term-input"
+            data-completions={completionWords}
             rows={1}
             spellcheck={false}
             autocomplete="off"

@@ -54,11 +54,13 @@ export const NO_ANALYTICS_REGIONS = [
 
 export const analyticsLoader = `(function(){
 var X=${JSON.stringify(NO_ANALYTICS_REGIONS)};
+function optedOut(){
+try{if(localStorage.getItem(${JSON.stringify(OPT_OUT_KEY)})==="1")return true}catch(e){}
+return navigator.globalPrivacyControl===true||navigator.doNotTrack==="1"||window.doNotTrack==="1"}
 function go(){
-try{if(localStorage.getItem(${JSON.stringify(OPT_OUT_KEY)})==="1")return}catch(e){}
-var n=navigator;if(n.globalPrivacyControl===true||n.doNotTrack==="1"||window.doNotTrack==="1")return;
+if(optedOut())return;
 fetch("/cdn-cgi/trace").then(function(r){return r.ok?r.text():""}).then(function(t){
-var m=/^loc=([A-Z0-9]{2})$/m.exec(t);if(!m||X.indexOf(m[1])>=0)return;
+var m=/^loc=([A-Z0-9]{2})$/m.exec(t);if(!m||X.indexOf(m[1])>=0||optedOut())return;
 var s=document.createElement("script");s.defer=true;
 s.src="https://static.cloudflareinsights.com/beacon.min.js";
 s.setAttribute("data-cf-beacon",${JSON.stringify(JSON.stringify({ token: ANALYTICS_TOKEN }))});

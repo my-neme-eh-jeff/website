@@ -47,6 +47,7 @@ import {
   motionScript,
 } from "../src/content/motion.ts";
 import { profile, projects } from "../src/content/profile.ts";
+import { analyticsLoader } from "../src/content/analytics.ts";
 import { staleTabScript } from "../src/content/stale-tab.ts";
 import { ORIGIN } from "../src/content/seo.ts";
 
@@ -1445,18 +1446,21 @@ check("exactly one JSON-LD block per page", () => {
 });
 
 check("exactly one canonical link per page", () => {
-  for (const page of PAGES) {
-    const n = (
-      read("dist", page).match(/<link[^>]*rel="canonical"[^>]*>/g) ?? []
-    ).length;
+  const pages = [...PAGES, "404.html"];
+  for (const page of pages) {
+    const links =
+      read("dist", page).match(/<link[^>]*rel="canonical"[^>]*>/g) ?? [];
+    const expected = ORIGIN + "/" + page.replace(/index\.html$/, "");
     assert(
-      n === 1,
-      `${page} has ${n} canonical tags, expected 1. Qwik's \`links\` are ` +
-        "additive, so a route-level canonical stacks on root.tsx's instead of " +
-        "replacing it, and two conflicting canonicals get both ignored.",
+      links.length === 1,
+      `${page}: expected one canonical, got ${links.length}`,
+    );
+    assert(
+      links[0].includes(`href="${expected}"`),
+      `${page}: expected canonical ${expected}`,
     );
   }
-  return `${PAGES.length} pages`;
+  return `${pages.length} pages`;
 });
 
 warn("no placeholder text in the homepage's indexable meta tags", () => {
@@ -2710,6 +2714,31 @@ check("the preloader ships, so <Link> prefetch has something to call", () => {
   return `${PAGES.length} pages`;
 });
 
+check("static route links prefetch bundles without resuming on intent", () => {
+  let count = 0;
+  for (const page of [...PAGES, "404.html"]) {
+    const path = "/" + page.replace(/index\.html$/, "");
+    const links = read("dist", page).match(/<a\b[^>]*\sq:link\b[^>]*>/g) ?? [];
+    assert(links.length > 0, `${page}: no router links`);
+    for (const link of links) {
+      const href = /\shref="([^"]+)"/.exec(link)?.[1];
+      assert(href, `${page}: router link has no href`);
+      assert(
+        !/\sq-e:(?:focus|pointerenter)=/.test(link),
+        `${page}: link to ${href} resumes on focus or hover`,
+      );
+      if (href !== path) {
+        assert(
+          /\sdata-q-prefetch="b"/.test(link),
+          `${page}: no bundle prefetch for ${href}`,
+        );
+      }
+      count++;
+    }
+  }
+  return `${count} links`;
+});
+
 check("Link prefetch includes goto and the route map", () => {
   const { bundles } = JSON.parse(read("dist", "q-manifest.json"));
   const origins = Object.values(bundles).map((b) => b.origins ?? []);
@@ -2826,6 +2855,88 @@ check("analytics loads only through the guarded loader", () => {
     }
   }
   return `${PAGES.length} pages`;
+});
+
+async function beaconLoads(optOutDuringLookup) {
+  let optedOut = false;
+  let loads = 0;
+  vm.runInNewContext(analyticsLoader, {
+    navigator: {},
+    window: { requestIdleCallback: (go) => go() },
+    localStorage: { getItem: () => (optedOut ? "1" : null) },
+    document: {
+      readyState: "complete",
+      createElement: () => ({ setAttribute() {} }),
+      head: { appendChild: () => loads++ },
+    },
+    fetch: async () => {
+      optedOut = optOutDuringLookup;
+      return { ok: true, text: async () => "loc=US" };
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  return loads;
+}
+
+const [allowedLoads, optedOutLoads] = await Promise.all([
+  beaconLoads(false),
+  beaconLoads(true),
+]);
+check("opting out during the region lookup prevents the beacon", () => {
+  assert(
+    allowedLoads === 1 && optedOutLoads === 0,
+    `beacon loads: allowed ${allowedLoads}, opted out ${optedOutLoads}`,
+  );
+});
+
+check("an import failure recovers the latest activation", () => {
+  function destination(keyTarget) {
+    const events = {};
+    let recovered;
+    const listen = (name, fn) => {
+      events[name] = fn;
+    };
+    const location = {
+      origin: "https://example.test",
+      pathname: "/",
+      assign: (href) => {
+        recovered = href;
+      },
+      reload: () => {
+        recovered = "reload";
+      },
+    };
+    const link = {
+      href: location.origin + "/blog/",
+      pathname: "/blog/",
+      origin: location.origin,
+      hasAttribute: () => false,
+    };
+    const anchor = { closest: () => link };
+    vm.runInNewContext(staleTabScript, {
+      document: { addEventListener: listen },
+      addEventListener: listen,
+      location,
+      sessionStorage: { getItem: () => null, setItem() {} },
+    });
+    events.click({ target: anchor, button: 0 });
+    if (keyTarget) events.keydown({ key: "Enter", target: keyTarget });
+    events.qerror({
+      detail: {
+        importError: "async",
+        error: new TypeError("Failed to fetch dynamically imported module"),
+      },
+    });
+    return recovered;
+  }
+  assert(
+    destination() === "https://example.test/blog/",
+    "link destination lost",
+  );
+  assert(
+    destination({ closest: () => null }) === "reload",
+    "control retained an earlier link",
+  );
 });
 
 check("every page ships the stale-tab rescue inline, in its head", () => {

@@ -135,6 +135,7 @@ export default component$(() => {
                 </p>
                 <h2 class="mt-1.5 mb-1.5 text-lg">
                   <Link
+                    prefetchData="off"
                     href={`/blog/${p.slug}/`}
                     class="group-hover:decoration-accent no-underline group-hover:underline after:absolute after:inset-0 focus-visible:outline-none"
                   >

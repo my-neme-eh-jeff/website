@@ -4,16 +4,15 @@
  *
  * Reads <html q:container> on every sitemap page, at phone and desktop width,
  * after load and an idle wait, then after scrolling to the bottom in steps.
- * Hovering is not tried: a <Link> prefetches on pointerenter, which wakes Qwik
- * by design. Judge by q:container, not by which scripts ran: the preloader and
+ * Also focuses a navigation link on pages without a data loader. Judge by
+ * q:container, not by which scripts ran: the preloader and
  * the router's scroll memory run code on any scroll and resume nothing.
  *
  *   --url <base>   a deployed site; analytics and /api/ are answered locally,
  *                  so nothing is sent
  *   --dist <dir>   another build
  *
- * Exits 1 if scrolling wakes a page, or a page throws. Waking on load is
- * reported, not failed.
+ * The privacy switch reads local preferences when it becomes visible.
  */
 
 import { spawn } from "node:child_process";
@@ -90,8 +89,11 @@ async function measure(browser, path, [width, height]) {
   }
   await sleep(800);
   const scroll = await state();
+  await page.focus('header nav a[href="/blog/"]');
+  await page.waitForNetworkIdle({ idleTime: 500, timeout: 10000 });
+  const focus = await state();
   await page.close();
-  return { load, scroll, errors };
+  return { load, scroll, focus, errors };
 }
 
 const server = URL_ARG
@@ -123,16 +125,23 @@ try {
     args: ["--no-first-run", ...(process.env.CI ? ["--no-sandbox"] : [])],
   });
   try {
-    console.log(`${BASE}: q:container after load, then after scrolling\n`);
+    console.log(`${BASE}: q:container after load, scroll and link focus\n`);
     for (const path of paths) {
       for (const size of WIDTHS) {
-        const { load, scroll, errors } = await measure(browser, path, size);
-        const woke = load === "paused" && scroll !== "paused";
+        const { load, scroll, focus, errors } = await measure(
+          browser,
+          path,
+          size,
+        );
+        const states = [load, scroll, focus];
+        const woke = states.some(
+          (s) => s !== "paused" && !(path === "/privacy/" && s === "resumed"),
+        );
         if (woke || errors.length) failed = true;
         console.log(
           `  ${path.padEnd(34)} ${String(size[0]).padStart(4)}px  ` +
-            `${load.padEnd(8)} -> ${scroll}` +
-            (woke ? "   FAIL  scrolling woke Qwik" : "") +
+            `${load} -> ${scroll} -> ${focus}` +
+            (woke ? "   FAIL  unexpected container state" : "") +
             (errors.length ? `   FAIL  ${errors.join("; ")}` : ""),
         );
       }
