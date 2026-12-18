@@ -3,6 +3,42 @@ import { qwikVite } from "@qwik.dev/core/optimizer";
 import { qwikRouter } from "@qwik.dev/router/vite";
 import { defineConfig, type UserConfig } from "vite";
 import pkg from "./package.json" with { type: "json" };
+import { GRIDS, rasterize, segments } from "./src/components/desk/desk.ts";
+
+const deskArt = Object.entries(GRIDS).map(([size, { cols, rows }]) => ({
+  size,
+  parts: segments(rasterize(cols, rows)),
+}));
+
+// Keep startup small while fonts load. Once a Link is prefetched, its click
+// handler should have goto and the route map without another round trip.
+const clientGroups = [
+  {
+    name: "startup",
+    test: /@qwik\.dev\/router\/.*\.mjs$|index\.qwik\.mjs_\w+_event_/,
+    priority: 3,
+  },
+  {
+    name: "navigation",
+    test: /@qwik\.dev\/(router\/|core\/dist\/serializer)|@qwik-router-config/,
+    priority: 2,
+  },
+  {
+    name: "article",
+    test: /\/src\/(components\/blog\/(?!date\.)|routes\/blog\/\(post\)\/)/,
+    priority: 2,
+  },
+  {
+    name: "terminal",
+    test: /\/src\/(components\/(terminal|desk)\/|routes\/index\.tsx)/,
+    priority: 2,
+  },
+  {
+    name: "site",
+    test: /\/src\/(agent|components|content|routes|worker\/follow-ups\.ts)\b|\/public\/blog\/|virtual:to-img/,
+    priority: 1,
+  },
+];
 
 type PkgDep = Record<string, string>;
 const { dependencies = {}, devDependencies = {} } = pkg as any as {
@@ -14,6 +50,7 @@ errorOnDuplicatesPkgDeps(devDependencies, dependencies);
 
 export default defineConfig((): UserConfig => {
   return {
+    define: { __DESK_ART__: JSON.stringify(deskArt) },
     plugins: [
       tailwindcss(),
       qwikRouter({
@@ -29,6 +66,15 @@ export default defineConfig((): UserConfig => {
       // it. `pnpm run verify` fails once it outgrows this.
       qwikVite({ optimizerOptions: { inlineStylesUpToBytes: 64_000 } }),
     ],
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: { codeSplitting: { groups: clientGroups } },
+          },
+        },
+      },
+    },
     resolve: { tsconfigPaths: true },
     optimizeDeps: {
       exclude: [],

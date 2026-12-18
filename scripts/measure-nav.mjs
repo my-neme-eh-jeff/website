@@ -2,14 +2,15 @@
  * Navigation measurements. Run: `node scripts/measure-nav.mjs`
  * (after `pnpm run build`)
  *
- * Loads --from, waits for the idle preloads, clicks the header link to --to
+ * Loads --from, waits for --delay, clicks the link to --to
  * over a simulated round trip, and times click -> view transition ready. Also
  * reports the JS the start page fetched before the click.
  *
  *   --rtt <ms>       simulated round trip, default 40; 150 is a slow phone
  *   --runs <n>       median of n cold runs, default 3
  *   --from <path>    default /
- *   --to <path>      default /blog/ — must be a link in the header
+ *   --to <path>      default /blog/ — must be a link on the start page
+ *   --delay <ms>     wait after load before clicking, default 4000
  *   --frames <dir>   also write <dir>/strip.png, one transition slowed 10x
  *   --motion reduce  emulate reduced motion; exits 1 if any view-transition
  *                    animation runs
@@ -39,6 +40,7 @@ const arg = (name, fallback) => {
 };
 const RTT = Number(arg("rtt", "40"));
 const RUNS = Number(arg("runs", "3"));
+const DELAY = Number(arg("delay", "4000"));
 const FROM = arg("from", "/");
 const TO = arg("to", "/blog/");
 const FRAMES = arg("frames", "");
@@ -59,7 +61,7 @@ async function waitFor(url, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      if ((await fetch(url)).ok) return;
+      if ((await fetch(url, { method: "HEAD" })).ok) return;
     } catch {
       /* not up yet */
     }
@@ -118,7 +120,7 @@ async function navigate(browser, { slow = false } = {}) {
   ]);
 
   await page.goto(BASE + FROM, { waitUntil: "load" });
-  await sleep(4000); // the preloader starts after load plus an idle slot
+  await sleep(DELAY);
   const idle = await page.evaluate(() =>
     performance
       .getEntriesByType("resource")
@@ -142,16 +144,26 @@ async function navigate(browser, { slow = false } = {}) {
   }
 
   const box = await page.evaluate((to) => {
-    const a = [...document.querySelectorAll("header a")].find(
-      (el) => new URL(el.href).pathname === to,
+    const a = [...document.querySelectorAll("a[href]")].find(
+      (el) =>
+        el.origin === location.origin &&
+        el.pathname === to &&
+        !el.hash &&
+        el.getClientRects().length,
     );
     if (!a) return null;
+    a.scrollIntoView({ block: "nearest", behavior: "instant" });
     const r = a.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   }, TO);
-  if (!box) throw new Error(`no header link to ${TO} on ${FROM}`);
+  if (!box) throw new Error(`no visible link to ${TO} on ${FROM}`);
   await page.mouse.click(box.x, box.y);
-  await sleep(slow ? 7000 : 2500);
+  if (slow) await sleep(7000);
+  else
+    await page.waitForFunction(
+      () => window.__nav?.some((e) => e.ev === "finished"),
+      { timeout: 10000 },
+    );
   if (slow) await cdp.send("Page.stopScreencast");
 
   const result = await page.evaluate(() => {
@@ -257,7 +269,9 @@ try {
       0,
     );
     const br = idle.reduce((s, f) => s + brotli(f), 0);
-    console.log(`${FROM} -> ${TO}, ${RTT} ms RTT, median of ${RUNS} cold runs`);
+    console.log(
+      `${FROM} -> ${TO}, ${RTT} ms RTT, click ${DELAY} ms after load, median of ${RUNS} cold runs`,
+    );
     console.log(
       `  JS fetched on ${FROM} before the click   ${idle.length} requests, ` +
         `${(raw / 1024).toFixed(1)} kB raw, ${(br / 1024).toFixed(1)} kB brotli`,
@@ -267,10 +281,12 @@ try {
         `  click -> transition ${k.padEnd(8)}       ${median(runs.map((r) => r[k]))} ms`,
       );
     }
-    const lost = runs.filter((r) => r.path !== TO);
+    const lost = runs.filter((r) => r.path !== TO || r.ready == null);
     if (lost.length) {
       failed = true;
-      console.error(`  FAIL  ${lost.length} run(s) did not reach ${TO}`);
+      console.error(
+        `  FAIL  ${lost.length} run(s) did not transition to ${TO}`,
+      );
     }
     if (REDUCE) {
       const seen = [...new Set(runs.flatMap((r) => r.vtAnimations))];
