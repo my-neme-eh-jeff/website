@@ -46,7 +46,7 @@ export const ThemePicker = component$(() => {
       for (const i of panel.querySelectorAll<HTMLInputElement>(
         'input[name="theme-mode"]',
       )) {
-        i.checked = i.value === t.mode;
+        i.checked = i.value === (only || t.mode);
         i.disabled = !!only;
       }
       const note = document.getElementById("theme-note");

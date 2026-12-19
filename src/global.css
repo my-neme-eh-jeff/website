@@ -1525,6 +1525,55 @@ html:active-view-transition-type(qwik-navigation) {
   }
 }
 
+.home-profile {
+  display: none;
+}
+@media (width >= 64rem) {
+  .home-workspace {
+    display: grid;
+    container-type: inline-size;
+    min-height: calc(100svh - 8rem);
+    align-content: center;
+    grid-template-columns: minmax(0, 0.86fr) minmax(0, 2fr);
+    transition: grid-template-columns 320ms ease;
+  }
+  .home-workspace > [data-shell] {
+    /* Half the stage gives the idle terminal its windowed, roughly 10:7 shape. */
+    max-height: 49.2cqw;
+  }
+  .home-profile {
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+    transition: opacity 180ms ease;
+  }
+  .home-profile > div {
+    width: clamp(15rem, 25vw, 21rem);
+    flex: none;
+    padding-right: 2.5rem;
+  }
+  .home-name {
+    text-wrap: balance;
+    font-size: clamp(3.6rem, 5.3vw, 5rem);
+    line-height: 0.98;
+    letter-spacing: -0.06em;
+  }
+  .home-workspace .term-identity,
+  .home-workspace .term-intro {
+    display: none;
+  }
+  .home-workspace .term-window-label {
+    display: inline;
+  }
+  .home-workspace:has([data-expanded]) {
+    grid-template-columns: minmax(0, 0fr) minmax(0, 2fr);
+  }
+  .home-workspace:has([data-expanded]) .home-profile {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
 .phone-only {
   display: none;
 }

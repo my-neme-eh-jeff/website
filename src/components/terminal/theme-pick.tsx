@@ -40,7 +40,7 @@ export const ThemePick = component$<{
    * its source text, so it can't name anything from module scope.
    */
   const guard = sync$((e: KeyboardEvent) => {
-    if ((e.target as Element).closest("button")) return;
+    if (e.key === " " && (e.target as Element).closest("button")) return;
     const nav = [
       "ArrowUp",
       "ArrowDown",
@@ -77,10 +77,12 @@ export const ThemePick = component$<{
       k === "h" ||
       k === "l"
     ) {
+      if (PICKS[i]!.only) return;
       const step = k === "ArrowLeft" || k === "h" ? -1 : 1;
       mode = MODES[(MODES.indexOf(mode) + step + MODES.length) % MODES.length]!;
     } else return;
     if (i === state.i && mode === state.mode) return;
+    if (i !== state.i) document.getElementById("theme-list")?.focus();
     await show(i, mode);
     await onMove$();
   });
@@ -167,9 +169,12 @@ export const ThemePick = component$<{
           <button
             type="button"
             key={m}
-            aria-pressed={state.mode === m}
-            onClick$={() => show(state.i, m)}
-            class="border-line text-muted hover:text-text aria-pressed:border-accent aria-pressed:text-text min-h-6 rounded-md border px-2 text-[0.6875rem]"
+            disabled={!!at.only && at.only !== m}
+            aria-pressed={(at.only ?? state.mode) === m}
+            onClick$={async () => {
+              if (!at.only) await show(state.i, m);
+            }}
+            class="border-line text-muted enabled:hover:text-text aria-pressed:border-accent aria-pressed:text-text min-h-6 rounded-md border px-2 text-[0.6875rem] disabled:opacity-40"
           >
             {m}
           </button>
@@ -185,9 +190,11 @@ export const ThemePick = component$<{
         <span class="pointer-coarse:hidden" aria-hidden="true">
           ↑↓ choose
         </span>
-        <span class="pointer-coarse:hidden" aria-hidden="true">
-          ← → light or dark
-        </span>
+        {!at.only && (
+          <span class="pointer-coarse:hidden" aria-hidden="true">
+            ← → light or dark
+          </span>
+        )}
         <button
           type="button"
           class="hover:text-text min-h-6"

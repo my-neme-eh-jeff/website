@@ -515,6 +515,7 @@ export const Terminal = component$(() => {
 
   const recalled = useSignal(false);
   const typing = useSignal(false);
+  const expanded = useSignal(false);
 
   /** Run before `cmdHistory.past` is read or written. */
   const ensureHistory = $(async () => {
@@ -806,6 +807,7 @@ export const Terminal = component$(() => {
 
   /** `wait` holds until a question or probe it starts is done, for agents. */
   const runLine = $(async (raw: string, from: From = "input", wait = false) => {
+    expanded.value = true;
     let handedOff = false;
     try {
       await record(raw);
@@ -1167,7 +1169,10 @@ export const Terminal = component$(() => {
     }
   });
 
-  const onInput = $((_: Event, el: HTMLTextAreaElement) => grow(el));
+  const onInput = $((_: Event, el: HTMLTextAreaElement) => {
+    if (el.value) expanded.value = true;
+    grow(el);
+  });
 
   const clickGuard = sync$((_: MouseEvent, el: HTMLElement) => {
     // Enter on a focused chip still clicks it.
@@ -1331,6 +1336,7 @@ export const Terminal = component$(() => {
       class="glass relative flex h-[max(30rem,calc(100svh_-_8rem))] flex-col overflow-hidden rounded-2xl"
       ref={host}
       data-shell
+      data-expanded={expanded.value ? "" : undefined}
       data-agent-surface="shell"
       data-light={lightUrl}
     >
@@ -1407,8 +1413,7 @@ export const Terminal = component$(() => {
       <div class="term-intro">
         <div>
           <p class="text-text m-0 px-4 pt-4 font-mono text-[0.8125rem] leading-relaxed">
-            <span class="wide-only">{profile.motd}</span>
-            <span class="phone-only">{profile.phoneMotd}</span>
+            {profile.terminalIntro}
           </p>
         </div>
       </div>
